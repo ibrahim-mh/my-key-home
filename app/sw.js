@@ -1,7 +1,7 @@
 // Keeps a complete copy of the game (never your house) so it opens offline.
 // The two lines below are written by `npm run release`.
-const VERSION = '64df0263359e';
-const FILES = ["./","icons/icon-180.png","icons/icon-192.png","icons/icon-512.png","manifest.webmanifest","src/builder.js","src/colours.js","src/crypto.js","src/editor.js","src/layout.js","src/main.js","src/saver.js","src/stamps.js","src/store.js","src/surface.js","src/things.js","src/world.js","style.css","vendor/three.core.js","vendor/three.module.js"];
+const VERSION = 'd0d4c5665f40';
+const FILES = ["./","icons/icon-180.png","icons/icon-192.png","icons/icon-512.png","manifest.webmanifest","src/builder.js","src/character.js","src/colours.js","src/crypto.js","src/editor.js","src/layout.js","src/main.js","src/saver.js","src/stamps.js","src/store.js","src/surface.js","src/things.js","src/world.js","style.css","vendor/three.core.js","vendor/three.module.js"];
 
 const CACHE = `gameapp-${VERSION}`;
 

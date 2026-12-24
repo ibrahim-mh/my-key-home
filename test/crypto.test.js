@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDecipheriv, pbkdf2Sync } from 'node:crypto';
-import { changeKey, createLock, parseSealed, seal, unseal } from '../app/src/crypto.js';
+import { changeKey, createLock, makeKey, parseSealed, seal, tidyKey, unseal, unsealTyped } from '../app/src/crypto.js';
 
 const house = { surfaces: { 'door-1': { items: [{ t: 'text', v: 'F' }] }, w: { items: [{ t: 'text', v: 'facebook abd 12345 é 🔑' }] } } };
 
@@ -59,4 +59,24 @@ test('after a key change only the new key opens the house, unchanged', async () 
 test('the key cannot be changed without the old one', async () => {
   const before = await seal(await createLock('old key'), house);
   await assert.rejects(changeKey('a guess', 'new key', before), { code: 'WRONG_KEY' });
+});
+
+test('made keys are random, readable and never the same', () => {
+  const keys = Array.from({ length: 500 }, makeKey);
+  for (const k of keys) assert.match(k, /^([0-9A-HJKMNP-TV-Z]{4}-){4}[0-9A-HJKMNP-TV-Z]{4}$/);
+  assert.equal(new Set(keys).size, 500);
+  assert.equal(new Set(keys.join('').replaceAll('-', '')).size, 32);
+});
+
+test('a made key typed by hand still opens the house', async () => {
+  const key = '01AB-CDEF-GHJK-MNPQ-RSTV';
+  const sealed = await seal(await createLock(key), house);
+  const opened = await unsealTyped(' oiab cdef ghjk mnpq rstv ', sealed);
+  assert.deepEqual([opened.key, opened.house], [key, house]);
+  assert.equal(tidyKey('my own old key'), 'my own old key');
+});
+
+test('an old chosen key that looks like a made key still opens', async () => {
+  const sealed = await seal(await createLock('facebookpasswordhome'), house);
+  assert.equal((await unsealTyped('facebookpasswordhome', sealed)).key, 'facebookpasswordhome');
 });

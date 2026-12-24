@@ -1,9 +1,10 @@
 import * as THREE from '../vendor/three.module.js';
-import { changeKey, createLock, parseSealed, seal, unseal } from './crypto.js';
+import { changeKey, createLock, makeKey, parseSealed, seal, unsealTyped } from './crypto.js';
 import { createSaver } from './saver.js';
 import * as store from './store.js';
 import { createBuilder } from './builder.js';
-import { buildCharacter, buildWorld, paintSurface, roomAt, setThings, showRoom } from './world.js';
+import { buildCharacter, portraits } from './character.js';
+import { buildWorld, paintSurface, roomAt, setThings, showRoom } from './world.js';
 import { createEditor } from './editor.js';
 
 const $ = (id) => document.getElementById(id);
@@ -12,9 +13,9 @@ const touch = matchMedia('(pointer: coarse)').matches;
 // ---------------------------------------------------------------- the house
 
 let lock = null;   // encryption key, only ever in memory
-let current = null; // { id, name } of the open house
-let house = null;  // { version, created, surfaces: { id: { at, items } }, doors: { id: open }, rooms: { id: { at, things } } }
-const newHouse = () => ({ version: 1, created: new Date().toISOString(), surfaces: {}, doors: {}, rooms: {} });
+let current = null; // { id, name, kept } of the open house
+let house = null;  // { version, created, me: 'boy' | 'girl', surfaces: { id: { at, items } }, doors: { id: open }, rooms: { id: { at, things } } }
+const newHouse = (who) => ({ version: 1, created: new Date().toISOString(), me: who, surfaces: {}, doors: {}, rooms: {} });
 
 // ---------------------------------------------------------------- saving
 
@@ -28,11 +29,13 @@ function status(text, bad = false) {
 const saver = createSaver({
   async write(stopped) {
     const sealed = await seal(lock, house);
-    if (!stopped()) await store.save(current.id, sealed);
+    if (stopped()) return;
+    await store.save(current.id, sealed);
+    showCopyState();
   },
   onStatus(state, err) {
     if (err) console.error(err);
-    if (state === 'failed') status('Not saved! Use "Save a copy"', true);
+    if (state === 'failed') status('Not saved! Use "Save house file"', true);
     else status(state === 'saved' ? 'Saved' : 'Saving…');
   },
 });
@@ -41,7 +44,7 @@ store.onChangedElsewhere((id) => {
   if (!house || id !== current.id) return;
   stale = true; // never overwrite newer writing from another tab
   saver.stop();
-  status('Open in another tab. Lock and reopen.', true);
+  status('Open in another tab. Leave and come back.', true);
 });
 
 // ---------------------------------------------------------------- 3D world
@@ -53,6 +56,8 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 60);
 let builder = null;
 const world = buildWorld();
 const me = buildCharacter();
+const pictures = portraits(renderer);
+for (const who of ['boy', 'girl']) $(`pic-${who}`).src = pictures[who];
 const player = new THREE.Group();
 player.add(me.body);
 world.scene.add(player);
@@ -335,34 +340,44 @@ renderer.setAnimationLoop((now) => {
 // ---------------------------------------------------------------- front door
 
 let houses = [];
-let mode = 'new';   // 'open' | 'new' | 'import' | 'rename' | 'rekey'
+let mode = 'new';   // one of GATE
 let chosen = null;  // the house picked at the gate
 let copyText = '';  // a saved copy waiting for its key
 const LAST = 'gameapp.last';
+const KEEP_BOTH = 'If this browser is ever lost, the key and the house file bring your house back in any other. You need both. The file holds the house as it is now, so save it again after you change things.';
 
 const GATE = {
-  open: ['Welcome back. Everything is where you left it.', 'Open the door'],
-  new: ['A house only you can enter. Give it a name and make its own key.', 'Make key and go in'],
-  import: ['This copy will be added as another house. Type the key it was saved with.', 'Open the door'],
+  new: ['A house only you can enter. What is it called?', 'Make my house'],
+  key: ['This is the key to your house. Keep it somewhere safe, away from this browser.', 'Go in'],
+  open: ['Type the key to go in.', 'Open the door'],
+  kept: ['Welcome back. Everything is where you left it.', 'Go in'],
+  import: ['Your saved house will be added here. Type its key.', 'Open the door'],
   rename: ['Give this house a new name.', 'Save name'],
-  rekey: ['Everything inside stays the same. Only the key changes.', 'Change key and go in'],
+  rekey: ['You get a new key. Everything inside stays the same.', 'Make a new key'],
+  lock: ['After this, the house only opens with its key. Do you have it?', 'Yes, lock it'],
 };
+// Safari can clear a site after a week without a visit. The Home Screen app is spared.
+const inSafariTab = navigator.standalone === false && touch;
 
-const clearFields = () => { for (const id of ['key', 'newkey', 'again', 'name']) $(id).value = ''; };
+const clearFields = () => { for (const id of ['key', 'name']) $(id).value = ''; };
 
-function showGate(next, pick = chosen) {
+async function showGate(next, pick = chosen) {
+  if (next === 'open' && pick?.kept) next = 'kept';
+  const showsKey = next === 'key' || next === 'lock';
+  const key = showsKey ? await store.keyOf(pick.id) : '';
   mode = next;
   chosen = pick;
-  const fresh = mode === 'new', rekey = mode === 'rekey';
-  const named = fresh || mode === 'import' || mode === 'rename', keyed = mode !== 'rename';
+  const home = mode === 'open' || mode === 'kept';
+  const named = mode === 'new' || mode === 'import' || mode === 'rename';
+  const keyed = mode === 'open' || mode === 'import' || (mode === 'rekey' && !chosen.kept);
   [$('intro').textContent, $('enter').textContent] = GATE[mode];
   $('error').textContent = '';
-  $('houses').hidden = !houses.length;
+  $('houses').hidden = !houses.length || showsKey;
   $('houses').replaceChildren(...[...houses, null].map((h) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = h ? h.name : '+ New house';
-    b.setAttribute('aria-pressed', h ? mode !== 'new' && mode !== 'import' && h.id === chosen?.id : fresh);
+    b.setAttribute('aria-pressed', h ? mode !== 'new' && mode !== 'import' && h.id === chosen?.id : mode === 'new');
     b.addEventListener('click', () => {
       clearFields();
       showGate(h ? 'open' : 'new', h);
@@ -371,20 +386,41 @@ function showGate(next, pick = chosen) {
   }));
   $('name-row').hidden = !named;
   $('name').required = named;
+  $('who-row').hidden = mode !== 'new';
   $('key-row').hidden = !keyed;
   $('key').required = keyed;
-  $('key-label').textContent = rekey ? 'Key you use now' : 'Key';
-  $('newkey-row').hidden = !rekey;
-  $('newkey').required = rekey;
-  $('again-label').textContent = rekey ? 'New key once more' : 'Key once more';
-  $('again-row').hidden = !fresh && !rekey;
-  $('again').required = fresh || rekey;
-  $('key').autocomplete = fresh ? 'new-password' : 'current-password';
-  $('rename').hidden = $('rekey').hidden = mode !== 'open';
-  if (!touch) $(named ? 'name' : 'key').focus();
+  $('keep-row').hidden = mode !== 'open' && mode !== 'import';
+  $('made').hidden = !showsKey;
+  $('made-key').textContent = key;
+  $('copy-key').textContent = '1. Copy the key';
+  $('copy-house').textContent = '2. Save the house file';
+  $('made-note').textContent = KEEP_BOTH;
+  $('hint').hidden = !(mode === 'new' && inSafariTab);
+  $('hint').textContent = 'On iPhone: first tap Share, then Add to Home Screen, and make your house in that app. Safari can clear houses you have not visited for a week.';
+  $('import').hidden = showsKey || mode === 'rename' || mode === 'rekey';
+  $('import').classList.toggle('quiet', mode !== 'new');
+  $('rename').hidden = $('rekey').hidden = !home;
+  $('show-key').hidden = $('lock').hidden = mode !== 'kept';
+  $('back').hidden = home || mode === 'new' || mode === 'key';
+  if (!touch && (named || keyed)) $(named ? 'name' : 'key').focus();
+}
+
+async function refresh(id) {
+  houses = await store.list();
+  return houses.find((h) => h.id === id);
+}
+
+/** Become the boy or the girl. The button shows who you would change into. */
+function become(who) {
+  me.be(who);
+  const other = who === 'girl' ? 'boy' : 'girl';
+  $('change-pic').src = pictures[other];
+  $('change').setAttribute('aria-label', `Change to the ${other}`);
+  $('change').title = `Change to the ${other}`;
 }
 
 function enter() {
+  become(house.me ?? 'boy');
   for (const s of world.surfaces.values()) if (house.surfaces[s.id]) paintSurface(s, house.surfaces[s.id].items);
   for (const r of world.rooms) setThings(r, house.rooms?.[r.id]?.things ?? r.first);
   for (const d of world.doors) {
@@ -392,10 +428,12 @@ function enter() {
     d.swing = d.open ? 1 : 0;
   }
   clearFields();
+  $('made-key').textContent = '';
   document.activeElement?.blur();
   $('gate').hidden = true;
   $('hud').hidden = false;
   status('Saved');
+  showCopyState();
   document.title = `${current.name} · MyKeyHome`;
   say(touch
     ? 'Left thumb walks. Drag on the right to look around. Tap a door or wall.'
@@ -403,58 +441,106 @@ function enter() {
   navigator.storage?.persist?.().catch(() => {});
 }
 
-async function openHouse(name, key) {
-  if (mode === 'new') {
-    const made = await createLock(key), fresh = newHouse();
-    const id = await store.create(name, await seal(made, fresh));
-    return { lock: made, house: fresh, current: { id, name } };
+/** Opens the picked house, or the saved copy that was just chosen. */
+async function openHouse(name) {
+  const adding = mode === 'import', keep = $('keep').checked;
+  const kept = !adding && chosen.kept;
+  const sealed = adding ? copyText : await store.load(chosen.id);
+  const { key, ...opened } = await unsealTyped(kept ? await store.keyOf(chosen.id) : $('key').value, sealed);
+  if (adding) {
+    const id = await store.create(name, sealed, { key: keep ? key : undefined, copied: true });
+    return { ...opened, current: { id, name, kept: keep } };
   }
-  const sealed = mode === 'import' ? copyText : await store.load(chosen.id);
-  if (mode === 'rekey') {
-    const { sealed: relocked, ...opened } = await changeKey(key, $('newkey').value, sealed);
-    await store.replace(chosen.id, sealed, relocked);
-    return { ...opened, current: chosen };
-  }
-  const opened = await unseal(key, sealed);
-  const id = mode === 'import' ? await store.create(name, sealed) : chosen.id;
-  return { ...opened, current: { id, name: mode === 'import' ? name : chosen.name } };
+  if (!kept && keep) await store.keep(chosen.id, key);
+  return { ...opened, current: { ...chosen, kept: kept || keep } };
 }
+
+const doors = {
+  async new(name) {
+    const key = makeKey();
+    const id = await store.create(name, await seal(await createLock(key), newHouse($('who-girl').checked ? 'girl' : 'boy')), { key });
+    localStorage.setItem(LAST, id);
+    await showGate('key', await refresh(id));
+  },
+  async rename(name) {
+    await store.rename(chosen.id, name);
+    await showGate('open', await refresh(chosen.id));
+  },
+  async rekey() {
+    const before = await store.load(chosen.id), key = makeKey();
+    const now = chosen.kept ? await store.keyOf(chosen.id) : (await unsealTyped($('key').value, before)).key;
+    const { sealed } = await changeKey(now, key, before);
+    await store.replace(chosen.id, before, sealed, key);
+    await showGate('key', await refresh(chosen.id));
+    $('intro').textContent = 'This is your new key. House files saved before now still need the old key, so save a new one.';
+  },
+  async lock() {
+    await store.forget(chosen.id);
+    await showGate('open', await refresh(chosen.id));
+  },
+};
 
 $('door').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const key = $('key').value, name = $('name').value.trim(), error = $('error');
+  const name = $('name').value.trim(), error = $('error');
   error.textContent = '';
   if ($('name').required && !name) return void (error.textContent = 'Give the house a name.');
-  if (mode === 'new' || mode === 'rekey') {
-    const made = mode === 'new' ? key : $('newkey').value;
-    if (made.length < 10) return void (error.textContent = 'Make the key at least 10 characters. A few random words work well.');
-    if (mode === 'rekey' && made === key) return void (error.textContent = 'That is the key you already use.');
-    if (made !== $('again').value) return void (error.textContent = 'The two keys are not the same.');
-  }
-  const button = $('enter'), label = button.textContent;
+  const button = $('enter'), label = button.textContent, was = mode;
   $('fields').disabled = true;
+  if (mode !== 'rename' && mode !== 'lock') button.textContent = mode === 'new' ? 'Building…' : 'Turning the key…';
   try {
-    if (mode === 'rename') {
-      await store.rename(chosen.id, name);
-      houses = await store.list();
-      $('name').value = '';
-      return showGate('open', houses.find((h) => h.id === chosen.id));
+    if (doors[mode]) {
+      await doors[mode](name);
+      clearFields();
+    } else {
+      ({ lock, house, current } = await openHouse(name));
+      localStorage.setItem(LAST, current.id);
+      enter();
     }
-    button.textContent = 'Turning the key…';
-    ({ lock, house, current } = await openHouse(name, key));
-    localStorage.setItem(LAST, current.id);
-    const rekeyed = mode === 'rekey';
-    enter();
-    if (rekeyed) say('The new key works. Older saved copies still open with the old key, so make a new copy.', 12_000);
   } catch (err) {
     if (err.code !== 'WRONG_KEY') console.error(err);
+    // The kept key can only be wrong if the key was changed somewhere else. Ask for it.
+    if (err.code === 'WRONG_KEY' && chosen?.kept) await showGate('open', { ...chosen, kept: false });
+    else button.textContent = label;
     error.textContent = err.message;
-    button.textContent = label;
   } finally {
     $('fields').disabled = false;
+    if (mode !== was && mode === 'key') $('copy-key').focus();
   }
 });
 
+$('copy-key').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('made-key').textContent);
+    $('copy-key').textContent = '1. Key copied ✓';
+  } catch {
+    getSelection().selectAllChildren($('made-key'));
+    $('error').textContent = 'Copying is blocked here. Select the key and copy it, or write it down.';
+  }
+});
+
+/** Hands over the house file. Returns false if the person backed out. */
+async function saveCopy({ id, name }, sealed) {
+  const { edits } = await store.copyState(id);
+  if (await store.giveCopy(name, sealed ?? await store.load(id)) === 'cancelled') return false;
+  await store.markCopied(id, edits);
+  return true;
+}
+$('copy-house').addEventListener('click', async () => {
+  try {
+    if (await saveCopy(chosen)) $('copy-house').textContent = '2. House file saved ✓';
+  } catch (err) {
+    console.error(err);
+    $('error').textContent = 'The house file could not be made. Please try again.';
+  }
+});
+
+$('show-key').addEventListener('click', () => showGate('key'));
+$('lock').addEventListener('click', () => showGate('lock'));
+$('back').addEventListener('click', () => {
+  clearFields();
+  showGate(chosen ? 'open' : 'new');
+});
 $('rename').addEventListener('click', () => {
   showGate('rename');
   $('name').value = chosen.name;
@@ -483,15 +569,29 @@ $('file').addEventListener('change', async () => {
 
 // ---------------------------------------------------------------- leaving
 
-async function lockHouse() {
+async function leaveHouse() {
   await saver.now();
-  if (saver.pending && !stale && !confirm('Your last change could not be saved. Lock anyway and lose it?')) return;
-  location.reload(); // forgets the key and everything in memory
+  if (saver.pending && !stale && !confirm('Your last change could not be saved. Leave anyway and lose it?')) return;
+  location.reload(); // forgets everything in memory
 }
-$('lock').addEventListener('click', lockHouse);
+$('leave').addEventListener('click', leaveHouse);
+$('change').addEventListener('click', () => {
+  house.me = house.me === 'girl' ? 'boy' : 'girl';
+  become(house.me);
+  saver.soon();
+  say(`You are the ${house.me} now.`);
+});
+
+/** The dot on the button: there is something new that no house file has yet. */
+async function showCopyState() {
+  const { fresh } = await store.copyState(current.id);
+  $('copy').classList.toggle('due', !fresh);
+  $('copy').title = fresh ? 'Your house file is up to date' : 'Your house file is missing the latest changes';
+}
 $('copy').addEventListener('click', async () => {
-  const how = await store.giveCopy(current.name, await seal(lock, house));
-  if (how !== 'cancelled') say('Copy made. It is locked with your key, so keep both safe.');
+  // A stopped or failing saver may hold writing the browser does not have, so seal what is on screen.
+  if (await saveCopy(current, await seal(lock, house))) say('House file saved. It opens in any browser, with your key.');
+  showCopyState();
 });
 
 // While the phone keyboard is up, keep the wall and text box above it.
@@ -518,7 +618,7 @@ document.addEventListener('visibilitychange', () => {
     hiddenAt = Date.now();
     saver.now();
   } else if (Date.now() - hiddenAt > 5 * 60_000) {
-    lockHouse();
+    if (!current.kept) leaveHouse();
   }
 });
 
@@ -540,6 +640,6 @@ async function start() {
     return;
   }
   const last = houses.find((h) => h.id === localStorage.getItem(LAST)) ?? houses[0];
-  showGate(last ? 'open' : 'new', last ?? null);
+  await showGate(last ? 'open' : 'new', last ?? null);
 }
 start();

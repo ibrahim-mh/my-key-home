@@ -128,3 +128,31 @@ button.main { background: var(--brass); color: #2b2108; border-color: var(--bras
   #b-things canvas { width: 36px; height: 36px; }
   .swatches button, .swatches label { width: 34px; height: 34px; }
 }
+
+/* The key and the house file */
+#door .check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 500; }
+#door .check input:not([type=file]) { width: 22px; height: 22px; accent-color: var(--brass); }
+#made { display: grid; gap: 10px; }
+#made[hidden], #door .check[hidden] { display: none; }
+#made-label { font-weight: 600; }
+#made-key { display: block; padding: 14px 10px; border-radius: 8px; background: var(--cream); color: var(--ink); text-align: center;
+  font: 650 19px/1.5 ui-monospace, Consolas, Menlo, monospace; -webkit-user-select: all; user-select: all; }
+#copy.due::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--brass); }
+
+/* Boy or girl */
+#who-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+#who-row[hidden] { display: none; }
+#who-label { grid-column: 1 / -1; font-weight: 600; }
+#door #who-row label { position: relative; display: grid; justify-items: center; gap: 4px; margin: 0; padding: 8px 8px 6px; border-radius: 12px;
+  border: 3px solid transparent; background: var(--deep); cursor: pointer; }
+#door #who-row label:has(:checked) { background: var(--cream); color: var(--ink); border-color: var(--brass); }
+#door #who-row label:has(:focus-visible) { outline: 3px solid var(--cream); outline-offset: 2px; }
+#door #who-row input:not([type=file]) { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+#who-row img { width: 84px; height: 84px; border-radius: 50%; }
+#change { flex: none; width: 44px; padding: 0; border-radius: 50%; overflow: hidden; }
+#change img { display: block; width: 100%; height: 100%; }
+@media (max-width: 430px) {
+  .top { gap: 6px; }
+  .top button:not(#change) { padding: 0 10px; }
+}
+@media (max-width: 356px) { .top { flex-wrap: wrap; justify-content: flex-end; } }

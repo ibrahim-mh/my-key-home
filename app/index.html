@@ -22,8 +22,9 @@
   <div id="hud" hidden>
     <div class="top">
       <span id="status" role="status"></span>
-      <button id="copy" type="button">Save a copy</button>
-      <button id="lock" type="button">Lock house</button>
+      <button id="change" type="button"><img id="change-pic" alt=""></button>
+      <button id="copy" type="button">Save house file</button>
+      <button id="leave" type="button">Leave</button>
     </div>
     <p id="help"></p>
     <div id="actions"></div>
@@ -96,24 +97,32 @@
           <label for="name">Name of the house</label>
           <input id="name" type="text" maxlength="30" autocomplete="off">
         </div>
+        <div id="who-row" role="radiogroup" aria-labelledby="who-label">
+          <p id="who-label">Who are you?</p>
+          <label><input id="who-boy" name="who" type="radio" value="boy" checked><img id="pic-boy" alt=""><span>Boy</span></label>
+          <label><input id="who-girl" name="who" type="radio" value="girl"><img id="pic-girl" alt=""><span>Girl</span></label>
+        </div>
         <div id="key-row">
-          <label for="key" id="key-label">Key</label>
+          <label for="key">Key</label>
           <input id="key" type="password" autocapitalize="off" autocorrect="off" spellcheck="false">
         </div>
-        <div id="newkey-row">
-          <label for="newkey">New key</label>
-          <input id="newkey" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <label id="keep-row" class="check"><input id="keep" type="checkbox" checked> Keep it open on this browser</label>
+        <div id="made" hidden>
+          <p id="made-label">Your key</p>
+          <output id="made-key" aria-labelledby="made-label"></output>
+          <button id="copy-key" type="button">1. Copy the key</button>
+          <button id="copy-house" type="button">2. Save the house file</button>
+          <p id="made-note" class="warn"></p>
         </div>
-        <div id="again-row">
-          <label for="again" id="again-label">Key once more</label>
-          <input id="again" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false">
-          <p class="warn">There is no "forgot my key". If you lose it, nobody can open the house, not even you. Keep it on paper somewhere safe.</p>
-        </div>
+        <p id="hint" class="warn" hidden></p>
         <p id="error" role="alert"></p>
         <button id="enter" class="main" type="submit"></button>
+        <button id="import" type="button">Open a saved house</button>
+        <button id="show-key" type="button" class="quiet" hidden>Show my key</button>
+        <button id="lock" type="button" class="quiet" hidden>Lock on this browser</button>
         <button id="rename" type="button" class="quiet" hidden>Rename this house</button>
         <button id="rekey" type="button" class="quiet" hidden>Change the key</button>
-        <button id="import" type="button" class="quiet">Open a saved copy</button>
+        <button id="back" type="button" class="quiet" hidden>Back</button>
         <input id="file" type="file" accept=".json,application/json" hidden>
       </fieldset>
     </form>

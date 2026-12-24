@@ -15,6 +15,19 @@ const toB64 = (bytes) => {
 };
 const fromB64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
+// No I, L, O or U, so a key written on paper cannot be misread.
+const LETTERS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const inFours = (s) => s.match(/.{4}/g).join('-');
+
+/** A new random key (100 bits), like K7QM-2F9D-XA4T-8RWE-51NC. */
+export const makeKey = () => inFours([...crypto.getRandomValues(new Uint8Array(20))].map((b) => LETTERS[b & 31]).join(''));
+
+/** A made key typed by hand (small letters, spaces, O for 0) in its exact form. Other text comes back as it was. */
+export function tidyKey(typed) {
+  const s = typed.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
+  return s.length === 20 && [...s].every((c) => LETTERS.includes(c)) ? inFours(s) : typed;
+}
+
 async function deriveKey(passphrase, salt, iterations) {
   // NFKC so the same key typed on a different device or keyboard still matches.
   const raw = new TextEncoder().encode(passphrase.normalize('NFKC'));
@@ -78,6 +91,17 @@ export async function unseal(passphrase, text) {
     throw Object.assign(new Error('That key does not fit this house.'), { code: 'WRONG_KEY' });
   }
   return { lock: { key, salt, iterations }, house: JSON.parse(new TextDecoder().decode(plain)) };
+}
+
+/** Like unseal, for a key typed by a person. Also returns the exact key that fitted. */
+export async function unsealTyped(typed, text) {
+  try {
+    return { ...await unseal(typed, text), key: typed };
+  } catch (err) {
+    const key = tidyKey(typed);
+    if (err.code !== 'WRONG_KEY' || key === typed) throw err;
+    return { ...await unseal(key, text), key };
+  }
 }
 
 /**
