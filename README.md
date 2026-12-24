@@ -9,8 +9,9 @@ who uses that browser can walk in: press **Leave**, then **Lock on this browser*
 to make it ask for the key. Several people can each have their own house on one
 device. House names can always be read by anyone using the device.
 
-Nobody else can enter. There is no account and no server, and the page is not
-able to send anything anywhere.
+Nobody else can enter. There is no account and no server, and the game's page is
+not able to send anything anywhere. The one exception is a photo you choose to turn
+into furniture; see **Building a room**.
 
 ## Play
 
@@ -33,9 +34,16 @@ Walk into a room and press **Build room**. Add walls, windows and furniture, dra
 them with a finger or the mouse, and turn, resize or colour them. The doorway
 always stays free, so a room can never lock you out.
 
-**My own 3D** puts your real furniture in the room: choose a `.glb` file, for example
-one made from a photo on a photo-to-3D site, and type how long the thing really is.
-The game shrinks the file and keeps it inside the locked house.
+**My own 3D** puts your real furniture in the room, from a photo or a `.glb` file.
+Type how long the thing really is. The game shrinks the model and keeps it inside the
+locked house.
+
+A photo is turned into 3D by [Stable Fast 3D](https://huggingface.co/spaces/stabilityai/stable-fast-3d),
+a free public demo that may be slow, limited or gone one day. The game asks first, and
+sends only the part you cut out. This happens in `app/photo.html`, a separate page in a
+sandboxed frame: the browser does not let it read the houses, the keys or the game, and
+it can reach only that service. Check the service's licence before selling anything
+made with it.
 
 ## On a phone
 
@@ -88,7 +96,8 @@ example that opens a house without the game's code.
 - `app/src/world.js`: the rooms, doors and walls
 - `app/src/character.js`: the boy and the girl
 - `app/src/layout.js`, `things.js`, `builder.js`: furniture, windows and building
-- `app/src/glb.js`, `own.js`: the player's own 3D models
+- `app/src/glb.js`, `straight.js`, `own.js`: the player's own 3D models
+- `app/photo.html`: a photo becomes a 3D file
 - `app/src/surface.js`, `stamps.js`, `editor.js`: writing and painting on walls
 - `app/src/main.js`: walking, camera, buttons and the front door
 - `app/sw.js`, `manifest.webmanifest`, `icons/`: installing and offline use

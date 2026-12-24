@@ -10,6 +10,7 @@ import * as THREE from '../vendor/three.module.js';
 import { fromB64, toB64 } from './crypto.js';
 import { boxOf, readGlb, shrink } from './glb.js';
 import { setOwnKinds } from './layout.js';
+import { straighten } from './straight.js';
 
 export const MOST_MODELS = 8;
 const TRIANGLES = 16_000, BIGGEST = { long: 4, high: 2.3 };
@@ -34,9 +35,9 @@ async function smallPicture({ type, bytes }, most) {
 
 const refuse = (text) => Object.assign(new Error(text), { code: 'BAD_MODEL' });
 
-/** Turns a chosen file into a model. Its size is only a guess until `resized`. */
+/** Turns a 3D file (or its bytes) into a model. Its size is only a guess until `resized`. */
 export async function readModel(file) {
-  if (file.type.startsWith('image/')) throw refuse('That is a photo. First turn it into a 3D file (.glb) on a photo-to-3D site, then choose that file here.');
+  if (file.type.startsWith('image/')) throw refuse('That is a photo. Press "From a photo" to turn it into 3D.');
   if (file.size > 150e6) throw refuse('This file is too big. Choose one under 150 MB.');
   const mesh = shrink(readGlb(await file.arrayBuffer()), TRIANGLES);
   const { lo, hi } = boxOf(mesh.pos), size = hi.map((v, k) => v - lo[k]), half = Math.max(...size) || 1;
@@ -65,6 +66,31 @@ export async function readModel(file) {
     col: mesh.col && pack(Uint8Array.from(mesh.col, (v) => Math.round(Math.min(1, Math.max(0, v)) * 255))),
     idx: pack(Uint16Array.from(mesh.idx)),
     parts, images,
+  };
+}
+
+const UP = new THREE.Vector3(0, 1, 0), SIDE = new THREE.Vector3(1, 0, 0);
+
+/** The turn that stands up a model made from a photo, with its front to +z. */
+export function uprightOf(model) {
+  const { lean, turn } = straighten(unpack(Int16Array, model.pos)), q = new THREE.Quaternion();
+  const by = (axis, a) => q.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, a));
+  by(UP, Math.PI);
+  by(SIDE, lean);
+  return by(UP, turn);
+}
+
+/** The same model turned for good, standing on the floor again. */
+export function turned(model, q) {
+  const pos = Float32Array.from(unpack(Int16Array, model.pos)), nor = Float32Array.from(unpack(Int8Array, model.nor)), v = new THREE.Vector3();
+  for (const a of [pos, nor]) for (let i = 0; i < a.length; i += 3) v.fromArray(a, i).applyQuaternion(q).toArray(a, i);
+  const { lo, hi } = boxOf(pos), size = hi.map((h, k) => h - lo[k]), half = Math.max(...size) || 1;
+  const mid = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2];
+  for (let i = 0; i < nor.length; i += 3) v.fromArray(nor, i).normalize().multiplyScalar(127).toArray(nor, i);
+  return {
+    ...model, w: size[0] * model.unit, h: size[1] * model.unit, d: size[2] * model.unit, unit: (half * model.unit) / 32767,
+    pos: pack(Int16Array.from(pos, (p, i) => Math.round(((p - mid[i % 3]) / half) * 32767))),
+    nor: pack(Int8Array.from(nor, Math.round)),
   };
 }
 

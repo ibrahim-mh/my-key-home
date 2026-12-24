@@ -2,7 +2,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { swatches } from './colours.js';
 import { KINDS, LIMIT, kindOf, nearestSpot, place, placeWindow } from './layout.js';
-import { MOST_MODELS, posed, readModel, resized, setModels } from './own.js';
+import { MOST_MODELS, posed, readModel, resized, setModels, turned, uprightOf } from './own.js';
 import { buildThing } from './things.js';
 import { putThing, setThings } from './world.js';
 
@@ -80,19 +80,29 @@ export function createBuilder({ world, player, renderer, canvas, models, onChang
   swipeable($('b-things'));
   $('b-colours').append(...swatches());
 
-  /** Draws each [canvas, thing] with its own small renderer. */
-  function snap(pairs) {
-    const small = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    const scene = new THREE.Scene(), eye = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
-    const sun = new THREE.DirectionalLight('#ffffff', 1.4);
-    sun.position.set(2, 5, 4);
-    scene.add(new THREE.HemisphereLight('#ffffff', '#b8a894', 2.4), sun);
-    const ball = new THREE.Sphere(), box = new THREE.Box3();
+  /** One small renderer for all little pictures, kept only while building. */
+  let studio = null;
+  function snap(pairs, turn = null) {
+    if (!studio) {
+      const small = new THREE.WebGLRenderer({ antialias: true, alpha: true }), scene = new THREE.Scene();
+      const sun = new THREE.DirectionalLight('#ffffff', 1.4);
+      sun.position.set(2, 5, 4);
+      const floor = new THREE.Mesh(new THREE.CircleGeometry(1, 48), new THREE.MeshBasicMaterial({ color: '#c79a6b' }));
+      floor.rotation.x = -Math.PI / 2;
+      scene.add(new THREE.HemisphereLight('#ffffff', '#b8a894', 2.4), sun, floor);
+      studio = { small, scene, floor, eye: new THREE.PerspectiveCamera(30, 1, 0.1, 50) };
+    }
+    const { small, scene, floor, eye } = studio, ball = new THREE.Sphere(), box = new THREE.Box3();
     for (const [pic, thing] of pairs) {
       small.setSize(pic.width, pic.height, false);
+      if (turn) thing.quaternion.copy(turn);
       scene.add(thing);
-      box.setFromObject(thing).getBoundingSphere(ball);
-      eye.position.copy(ball.center).add(new THREE.Vector3(0.5, 0.42, 1).normalize().multiplyScalar(ball.radius * 3.6));
+      thing.updateMatrixWorld(true);
+      box.setFromObject(thing, !!turn).getBoundingSphere(ball);
+      floor.visible = !!turn; // to see if it stands straight
+      floor.position.set(ball.center.x, box.min.y - ball.radius * 0.01, ball.center.z);
+      floor.scale.setScalar(ball.radius * 1.15);
+      eye.position.copy(ball.center).add(new THREE.Vector3(0.5, turn ? 0.25 : 0.42, 1).normalize().multiplyScalar(ball.radius * (turn ? 4.4 : 3.6)));
       eye.near = ball.radius * 0.5;
       eye.far = ball.radius * 10;
       eye.updateProjectionMatrix();
@@ -103,8 +113,11 @@ export function createBuilder({ world, player, renderer, canvas, models, onChang
       g.drawImage(small.domElement, 0, 0);
       scene.remove(thing);
     }
-    small.dispose();
-    small.forceContextLoss();
+  }
+  function closeStudio() {
+    studio?.small.dispose();
+    studio?.small.forceContextLoss();
+    studio = null;
   }
 
   let pictured = false;
@@ -191,7 +204,7 @@ export function createBuilder({ world, player, renderer, canvas, models, onChang
 
   // ---- the player's own 3D models
 
-  let fresh = null; // a chosen file, not in the house yet
+  let fresh = null; // { model, thing, base }: a chosen file, not in the house yet
   let choice = 0;
 
   function picture(size) {
@@ -228,13 +241,43 @@ export function createBuilder({ world, player, renderer, canvas, models, onChang
     if (pairs.length) snap(await Promise.all(pairs.map(async ([pic, model]) => [pic, await posed(model)])));
   }
 
-  function showPage(text = '') {
+  function showPage(text = '', busy = false) {
     $('own-error').textContent = text;
     $('own-new').hidden = !fresh;
-    $('own-choose').textContent = fresh ? 'Choose another file' : 'Choose a 3D file (.glb)';
-    $('own-choose').disabled = false;
-    $('own-choose').classList.toggle('main', !fresh);
+    $('own-start').hidden = !!camera3d || busy;
+    $('own-busy').hidden = !busy;
+    $('own-photo').classList.toggle('main', !fresh);
   }
+
+  // The photo page is a stranger to the game: `sandbox` keeps it away from the houses and keys.
+  let camera3d = null, waiting = 0;
+  function endPhoto() {
+    clearTimeout(waiting);
+    camera3d?.remove();
+    camera3d = null;
+  }
+  $('own-photo').addEventListener('click', () => {
+    fresh = null;
+    camera3d = document.createElement('iframe');
+    camera3d.setAttribute('sandbox', 'allow-scripts');
+    camera3d.title = 'Photo to 3D';
+    camera3d.src = 'photo.html';
+    $('own-frame').append(camera3d);
+    showPage();
+    waiting = setTimeout(() => {
+      endPhoto();
+      showPage('This needs the internet. Check your connection and try again.');
+    }, 15_000);
+  });
+  addEventListener('message', (e) => {
+    if (!camera3d || e.source !== camera3d.contentWindow) return;
+    if (e.data?.type === 'ready') clearTimeout(waiting);
+    if (e.data?.type === 'model' && e.data.buffer instanceof ArrayBuffer) {
+      endPhoto();
+      take(new File([e.data.buffer], 'My furniture.glb'), true);
+    }
+  });
+
   mine.addEventListener('click', () => {
     fresh = null;
     showPage();
@@ -244,36 +287,55 @@ export function createBuilder({ world, player, renderer, canvas, models, onChang
   $('b-own').addEventListener('close', () => {
     choice++;
     fresh = null;
+    endPhoto();
     setModels(models()); // lets go of a file that was looked at but not used
   });
   $('own-choose').addEventListener('click', () => $('own-file').click());
-  $('own-file').addEventListener('change', async () => {
-    const file = $('own-file').files[0], turn = ++choice;
+  $('own-file').addEventListener('change', () => {
+    const file = $('own-file').files[0];
     $('own-file').value = '';
-    if (!file) return;
+    if (file) take(file, false);
+  });
+
+  /** Read a 3D file and show it. One made from a photo is stood up at once. */
+  async function take(file, fromPhoto) {
+    const turn = ++choice;
     fresh = null;
-    showPage();
-    $('own-choose').disabled = true;
-    $('own-choose').textContent = 'Making it fit for your house…';
+    showPage('', true);
     await new Promise((r) => setTimeout(r, 50)); // let the words appear first
     try {
-      const model = await readModel(file);
-      const thing = await posed(model);
+      const model = await readModel(file), thing = await posed(model);
       if (turn !== choice) return; // the page was closed meanwhile
-      fresh = model;
+      fresh = { model, thing, base: fromPhoto ? uprightOf(model) : new THREE.Quaternion() };
+      $('own-name').value = file.name.replace(/\.[^.]*$/, '').replace(/[-_]+/g, ' ').slice(0, 20).trim() || 'My furniture';
+      for (const id of TILTS) $(id).value = 0;
       showPage();
-      snap([[$('own-pic'), thing]]);
-      $('own-name').value = file.name.replace(/\.[^.]*$/, '').replace(/[-_]+/g, ' ').slice(0, 20).trim() || 'My couch';
+      pose();
     } catch (err) {
       if (err.code !== 'BAD_MODEL') console.error(err);
       if (turn === choice) showPage(err.message);
     }
+  }
+
+  const TILTS = ['own-lean', 'own-side', 'own-turn'];
+  const stance = () => {
+    const [x, z, y] = TILTS.map((id) => ($(id).value * Math.PI) / 180);
+    return new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'YXZ')).multiply(fresh.base);
+  };
+  const pose = () => fresh && snap([[$('own-pic'), fresh.thing]], stance());
+  for (const id of TILTS) $(id).addEventListener('input', pose);
+  $('own-straight').addEventListener('click', () => {
+    fresh.base = uprightOf(fresh.model);
+    for (const id of TILTS) $(id).value = 0;
+    pose();
   });
+
   $('own-new').addEventListener('submit', (e) => {
     e.preventDefault();
     if (Object.keys(models()).length >= MOST_MODELS) return showPage(`A house can hold ${MOST_MODELS} own models. Delete one first.`);
-    const id = crypto.randomUUID().slice(0, 8);
-    const next = { ...models(), [id]: { ...resized(fresh, $('own-long').value / 100), name: $('own-name').value.trim() || 'My model' } };
+    const id = crypto.randomUUID().slice(0, 8), q = stance();
+    const model = Math.abs(q.w) > 0.99999 ? fresh.model : turned(fresh.model, q);
+    const next = { ...models(), [id]: { ...resized(model, $('own-long').value / 100), name: $('own-name').value.trim() || 'My furniture' } };
     setModels(next);
     onModels(next);
     $('b-own').close();
@@ -409,6 +471,7 @@ export function createBuilder({ world, player, renderer, canvas, models, onChang
     drag = selected = null;
     outline.visible = false;
     room = null;
+    closeStudio();
     $('builder').hidden = true;
     onClose(r);
   }

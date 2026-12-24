@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <!-- connect-src 'none': the page is not able to send anything anywhere. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
+  <!-- connect-src 'none': the page is not able to send anything anywhere.
+       photo.html runs apart in a sandboxed frame; see the note in that file. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; frame-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1c2b33">
   <meta name="mobile-web-app-capable" content="yes">
@@ -87,17 +88,32 @@
     </div>
     <dialog id="b-own" aria-labelledby="own-title">
       <h2 id="own-title">Your own 3D furniture</h2>
-      <p>Put a real thing from your home in the house. Take a photo of it, turn the photo into a 3D file (.glb) on a photo-to-3D site, then choose that file here. The file stays inside your house.</p>
+      <p>Put a real thing from your home in the house: from a photo, or from a 3D file you already have.</p>
       <p id="own-error" role="alert"></p>
       <form id="own-new" hidden>
         <canvas id="own-pic" width="360" height="360" aria-label="Picture of the model"></canvas>
+        <details>
+          <summary>Not standing straight?</summary>
+          <button id="own-straight" type="button">Straighten it for me</button>
+          <label for="own-lean">Lean forward or back</label>
+          <input id="own-lean" type="range" min="-45" max="45" value="0">
+          <label for="own-side">Lean to a side</label>
+          <input id="own-side" type="range" min="-45" max="45" value="0">
+          <label for="own-turn">Turn around</label>
+          <input id="own-turn" type="range" min="-180" max="180" value="0">
+        </details>
         <label for="own-name">Name</label>
         <input id="own-name" type="text" maxlength="20" autocomplete="off">
         <label for="own-long">Longest side in real life, in cm</label>
         <input id="own-long" type="number" inputmode="numeric" min="10" max="400" value="200" required>
         <button class="main" type="submit">Put it in the room</button>
       </form>
-      <button id="own-choose" type="button"></button>
+      <div id="own-frame"></div>
+      <p id="own-busy" role="status" hidden>Making it fit for your house…</p>
+      <div id="own-start">
+        <button id="own-photo" type="button" class="main">From a photo</button>
+        <button id="own-choose" type="button">From a 3D file (.glb)</button>
+      </div>
       <input id="own-file" type="file" hidden>
       <div id="own-have" hidden><h3>In your house</h3><ul id="own-list"></ul></div>
       <button id="own-close" type="button">Close</button>
