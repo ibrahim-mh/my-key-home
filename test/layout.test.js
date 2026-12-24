@@ -49,7 +49,7 @@ test('windows stay on their wall', () => {
 });
 
 test('the furniture every room starts with fits', () => {
-  for (const k of ['bed', 'desk', 'shelf', 'sofa', 'chest', 'plant']) for (const side of [-1, 1]) {
+  for (const k of ['bed', 'desk', 'shelf', 'sofa', 'chest', 'plant', 'vanity']) for (const side of [-1, 1]) {
     for (const t of firstThings(k, '#123456', side)) assert.deepEqual(place(t, t.x, t.z, side), { x: t.x, z: t.z }, k);
   }
 });

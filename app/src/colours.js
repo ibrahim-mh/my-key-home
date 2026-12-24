@@ -5,7 +5,7 @@ export const COLOURS = [
 ];
 
 /** Round colour buttons for a toolbar. */
-export const swatches = () => COLOURS.map(([name, c]) => {
+export const swatches = (palette = COLOURS) => palette.map(([name, c]) => {
   const b = document.createElement('button');
   b.type = 'button';
   b.dataset.colour = c;

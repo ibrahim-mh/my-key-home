@@ -16,6 +16,7 @@ export const KINDS = {
   desk: { name: 'Desk', w: 1.3, d: 0.7, h: 0.8, c: '#7a4a2b' },
   shelf: { name: 'Shelf', w: 1.3, d: 0.36, h: 1.25, c: '#7a4a2b' },
   wardrobe: { name: 'Wardrobe', w: 1.3, d: 0.6, h: 2.1, c: '#fffdf7' },
+  vanity: { name: 'Mirror', w: 1.3, d: 0.5, h: 1.85, c: '#fffdf7' },
   chest: { name: 'Chest', w: 1.1, d: 0.7, h: 0.68, c: '#74497f' },
   tv: { name: 'TV', w: 1.5, d: 0.4, h: 1.3, c: '#7a4a2b' },
   lamp: { name: 'Lamp', w: 0.45, d: 0.45, h: 1.6, c: '#f2c230' },
@@ -104,10 +105,20 @@ export function windowBox(t) {
 
 /** What a room has before anybody changes it. */
 export function firstThings(kind, colour, side) {
+  const rug = { k: 'rug', x: 0, z: 0, r: 0, n: 1, c: colour };
+  if (kind === 'vanity') { // across from the door, facing you as you come in
+    const r = side > 0 ? 3 : 1;
+    return [
+      rug,
+      { k: 'vanity', x: side * 2.6, z: 0, r, n: 1, c: KINDS.vanity.c },
+      { k: 'wardrobe', x: side * 2.55, z: 1.95, r, n: 1, c: '#ef7fa8' },
+      { k: 'chair', x: side * 1.9, z: -1.7, r, n: 1, c: colour },
+    ];
+  }
   const spots = { bed: [2.15, 1.85], desk: [2.1, 2.5], shelf: [2.1, 2.7], sofa: [2, 2.45], chest: [2.1, 2.5], plant: [2.4, 2.5] };
   const [x, z] = spots[kind], own = ['bed', 'sofa', 'chest'].includes(kind);
   return [
-    { k: 'rug', x: 0, z: 0, r: 0, n: 1, c: colour },
+    rug,
     { k: kind, x: side * x, z, r: 2, n: 1, c: own ? colour : KINDS[kind].c },
   ];
 }

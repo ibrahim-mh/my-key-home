@@ -11,7 +11,7 @@ device. House names can always be read by anyone using the device.
 
 Nobody else can enter. There is no account and no server, and the game's page is
 not able to send anything anywhere. The one exception is a photo you choose to turn
-into furniture; see **Building a room**.
+into furniture; see **Your own furniture**.
 
 ## Play
 
@@ -33,6 +33,15 @@ Run the tests with `npm test`.
 Walk into a room and press **Build room**. Add walls, windows and furniture, drag
 them with a finger or the mouse, and turn, resize or colour them. The doorway
 always stays free, so a room can never lock you out.
+
+## The makeup room
+
+The first door on the left. Tap the mirror, or press **Look in the mirror**, to
+change clothes, hair and hat, put on makeup, or press **Draw on my face** and use
+the same brushes as on the walls. A wardrobe opens the clothes. Both can stand in
+any room: they are in **Build room**. The boy and the girl each keep their own look.
+
+## Your own furniture
 
 **My own 3D** puts your real furniture in the room, from a photo or a `.glb` file.
 Type how long the thing really is. The game shrinks the model and keeps it inside the
@@ -94,8 +103,9 @@ example that opens a house without the game's code.
 - `app/src/crypto.js`: locking and unlocking the house
 - `app/src/saver.js`, `store.js`: saving, copies and importing
 - `app/src/world.js`: the rooms, doors and walls
-- `app/src/character.js`: the boy and the girl
 - `app/src/layout.js`, `things.js`, `builder.js`: furniture, windows and building
+- `app/src/look.js`, `face.js`, `character.js`, `dresser.js`: what you can wear, the
+  painted face, the person, and the screen in front of the mirror
 - `app/src/glb.js`, `straight.js`, `own.js`: the player's own 3D models
 - `app/photo.html`: a photo becomes a 3D file
 - `app/src/surface.js`, `stamps.js`, `editor.js`: writing and painting on walls

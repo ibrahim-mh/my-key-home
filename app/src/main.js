@@ -6,6 +6,7 @@ import { createBuilder } from './builder.js';
 import { buildCharacter, portraits } from './character.js';
 import { buildWorld, paintSurface, roomAt, setThings, showRoom } from './world.js';
 import { createEditor } from './editor.js';
+import { createDresser } from './dresser.js';
 import { setModels } from './own.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +16,7 @@ const touch = matchMedia('(pointer: coarse)').matches;
 
 let lock = null;   // encryption key, only ever in memory
 let current = null; // { id, name, kept } of the open house
-let house = null;  // { version, created, me: 'boy' | 'girl', surfaces: { id: { at, items } }, doors: { id: open }, rooms: { id: { at, things } }, models: { id: model } }
+let house = null;  // { version, created, me: 'boy' | 'girl', surfaces: { id: { at, items } }, doors: { id: open }, rooms: { id: { at, things } }, models: { id: model }, look: { boy, girl } }
 const newHouse = (who) => ({ version: 1, created: new Date().toISOString(), me: who, surfaces: {}, doors: {}, rooms: {} });
 
 // ---------------------------------------------------------------- saving
@@ -54,17 +55,17 @@ const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 60);
-let builder = null;
+let builder = null, dresser = null;
 const world = buildWorld();
 const me = buildCharacter();
-const pictures = portraits(renderer);
+let pictures = portraits(renderer);
 for (const who of ['boy', 'girl']) $(`pic-${who}`).src = pictures[who];
 const player = new THREE.Group();
 player.add(me.body);
 world.scene.add(player);
 
 let yaw = 0, pitch = -0.06, heading = 0;
-player.position.set(0, 0, -0.3);
+player.position.set(0, 0, 5.7);
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
@@ -72,6 +73,7 @@ function resize() {
   camera.fov = innerWidth < innerHeight ? 74 : 62;
   camera.updateProjectionMatrix();
   builder?.fit();
+  dresser?.fit();
 }
 
 const blockedAt = (x, z, r, looking = false) => {
@@ -81,11 +83,13 @@ const blockedAt = (x, z, r, looking = false) => {
 
 const editor = createEditor({
   onChange(surface, items) {
+    if (surface.kind === 'face') return dresser.drawn(items);
     if (items.length) house.surfaces[surface.id] = { at: new Date().toISOString(), items: structuredClone(items) };
     else delete house.surfaces[surface.id];
     saver.soon();
   },
   onClose(surface, items) {
+    if (surface.kind === 'face') return dresser.back();
     paintSurface(surface, items);
     $('hud').hidden = false;
     saver.now();
@@ -113,6 +117,19 @@ builder = createBuilder({
     saver.now();
   },
 });
+dresser = createDresser({
+  renderer, canvas, me, editor,
+  onChange(who, look) {
+    (house.look ??= {})[who] = look;
+    me.be(who, house.look);
+    saver.soon();
+  },
+  onClose() {
+    become(house.me ?? 'boy', true);
+    $('hud').hidden = false;
+    saver.now();
+  },
+});
 addEventListener('resize', resize);
 resize();
 
@@ -128,6 +145,11 @@ function build(room) {
   standStill();
   showRoom(room, true);
   builder.open(room);
+}
+
+function dress(tab) {
+  standStill();
+  dresser.open(house.me ?? 'boy', house.look?.[house.me ?? 'boy'], tab);
 }
 
 function write(surface) {
@@ -151,7 +173,7 @@ function toggle(door) {
 
 const keys = new Set();
 const WALK = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], KeyD: [1, 0] };
-const playing = () => house && !editor.isOpen && !builder.room;
+const playing = () => house && !editor.isOpen && !builder.room && !dresser.isOpen;
 
 addEventListener('keydown', (e) => {
   if (!playing() || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -225,10 +247,11 @@ function tap(x, y) {
   const hit = ray.intersectObjects(world.targets, true)[0];
   if (!hit) return;
   const far = Math.hypot(hit.point.x - player.position.x, hit.point.z - player.position.z);
-  const { door, surface } = hit.object.userData;
-  if (!door && !surface) return;
+  const { door, surface, dress: tab } = hit.object.userData;
+  if (!door && !surface && !tab) return;
   if (far > 5) return say('Walk a little closer.');
-  if (door) toggle(door);
+  if (tab) dress(tab);
+  else if (door) toggle(door);
   else write(surface);
 }
 
@@ -251,8 +274,15 @@ function updateOffers() {
     eye.set(p.x, 1.5, p.z);
     ahead.set(-Math.sin(yaw), 0, -Math.cos(yaw));
     ray.set(eye, ahead);
+    ray.far = 2.8;
+    eye.y = 1.1; // the height of a mirror, whatever its size
+    ray.set(eye, ahead);
+    const tab = ray.intersectObjects(world.targets, true)[0]?.object.userData.dress;
+    eye.y = 1.5;
+    ray.set(eye, ahead);
     ray.far = 3.4;
-    const s = ray.intersectObjects(world.targets, true)[0]?.object.userData.surface;
+    const s = !tab && ray.intersectObjects(world.targets, true)[0]?.object.userData.surface;
+    if (tab) next.push({ key: 'E', text: tab === 'makeup' ? 'Look in the mirror' : 'Change clothes', run: () => dress(tab) });
     if (s?.kind === 'wall') {
       next.push({ key: 'E', text: house.surfaces[s.id] ? 'Read or paint' : 'Write or paint', run: () => write(s) });
     }
@@ -330,6 +360,7 @@ renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (house && builder.room) return builder.draw();
+  if (house && dresser.isOpen) return editor.isOpen ? undefined : dresser.draw(dt);
   if (!playing()) return;
   move(dt);
   for (const d of world.doors) {
@@ -417,8 +448,12 @@ async function refresh(id) {
 }
 
 /** Become the boy or the girl. The button shows who you would change into. */
-function become(who) {
-  me.be(who);
+function become(who, redraw = false) {
+  me.be(who, house.look ?? {});
+  if (redraw) {
+    pictures = portraits(renderer, house.look);
+    resize();
+  }
   const other = who === 'girl' ? 'boy' : 'girl';
   $('change-pic').src = pictures[other];
   $('change').setAttribute('aria-label', `Change to the ${other}`);
@@ -426,7 +461,7 @@ function become(who) {
 }
 
 function enter() {
-  become(house.me ?? 'boy');
+  become(house.me ?? 'boy', !!house.look);
   for (const s of world.surfaces.values()) if (house.surfaces[s.id]) paintSurface(s, house.surfaces[s.id].items);
   setModels(house.models ?? {});
   for (const r of world.rooms) setThings(r, house.rooms?.[r.id]?.things ?? r.first);

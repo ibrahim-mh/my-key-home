@@ -1,12 +1,13 @@
-// The flat, close-up view of one wall or door where you write and paint.
+// The flat, close-up view of one wall, door or face where you write and paint.
 import { drawItems, drawStroke, itemAt, layoutText } from './surface.js';
 import { STAMPS, drawStamp } from './stamps.js';
 import { COLOURS, swatches } from './colours.js';
 
 const $ = (id) => document.getElementById(id);
-const TEXT = { wall: [0.14, 0.22, 0.4, 0.8], door: [0.12, 0.25, 0.9, 1.4] };
-const WIDTH = { pen: [0.015, 0.04, 0.1, 0.25], spray: [0.12, 0.25, 0.5, 0.9] };
-const STAMP = [0.18, 0.35, 0.7, 1.2];
+const TEXT = { wall: [0.14, 0.22, 0.4, 0.8], door: [0.12, 0.25, 0.9, 1.4], face: [0.1, 0.2, 0.3, 0.4] };
+const SIZES = { pen: [0.015, 0.04, 0.1, 0.25], spray: [0.12, 0.25, 0.5, 0.9], stamp: [0.18, 0.35, 0.7, 1.2] };
+const ON_FACE = { pen: [0.02, 0.045, 0.09, 0.18], spray: [0.12, 0.22, 0.38, 0.6], stamp: [0.12, 0.22, 0.4, 0.8] };
+const NOT_ON_FACE = ['text', 'fill'];
 const USES = {
   text: ['sizes', 'colours', 'words'],
   pen: ['sizes', 'colours'],
@@ -24,9 +25,11 @@ export function createEditor({ onChange, onClose }) {
   let wall = null, scale = 1;
   // Items are never changed in place, only replaced, so undo can keep plain lists.
   let items = [], undo = [], touched = false;
+  let wallTool = null; // to come back to after drawing a face
   let tool = 'text', size = 1, colour = COLOURS[0][1], stamp = STAMPS[0];
   let current = null, typing = false, drag = null;
 
+  const sizeNow = () => (wall.kind === 'face' ? ON_FACE : SIZES)[tool][size];
   const button = (label, data) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -78,6 +81,7 @@ export function createEditor({ onChange, onClose }) {
     const c = target.getContext('2d');
     c.fillStyle = wall.paint;
     c.fillRect(0, 0, target.width, target.height);
+    if (wall.back) c.drawImage(wall.back, 0, 0, target.width, target.height);
     drawItems(c, list, wall, scale);
   }
 
@@ -88,6 +92,7 @@ export function createEditor({ onChange, onClose }) {
     } else {
       paint(canvas, items);
     }
+    cover();
     // Show where windows are, so nothing important is written behind one.
     for (const o of wall.windows ?? []) {
       ctx.fillStyle = 'rgb(169 220 242 / .45)';
@@ -106,11 +111,15 @@ export function createEditor({ onChange, onClose }) {
     }
   }
 
+  // Hair and hat lie over what is drawn on a face.
+  const cover = () => { if (wall.front) ctx.drawImage(wall.front, 0, 0, canvas.width, canvas.height); };
+
   function drawLive(stroke, from) {
     ctx.save();
     ctx.scale(scale, scale);
     drawStroke(ctx, stroke, from);
     ctx.restore();
+    cover();
   }
 
   function fit() {
@@ -205,7 +214,7 @@ export function createEditor({ onChange, onClose }) {
   const down = {
     stroke(e, p) {
       remember();
-      const stroke = { t: tool, c: colour, w: WIDTH[tool][size], p: [round(p.x), round(p.y)] };
+      const stroke = { t: tool, c: colour, w: sizeNow(), p: [round(p.x), round(p.y)] };
       if (tool === 'spray') stroke.n = Math.floor(Math.random() * 2 ** 32);
       items.push(stroke);
       drag = { id: e.pointerId, stroke, at: p };
@@ -279,7 +288,7 @@ export function createEditor({ onChange, onClose }) {
     else if (tool === 'text') box.focus();
     else if (tool === 'stamp') {
       remember();
-      items.push({ t: 'stamp', k: stamp, x: round(d.from.x), y: round(d.from.y), s: STAMP[size], c: colour });
+      items.push({ t: 'stamp', k: stamp, x: round(d.from.x), y: round(d.from.y), s: sizeNow(), c: colour });
       changed();
     }
     buttons();
@@ -359,7 +368,7 @@ export function createEditor({ onChange, onClose }) {
     onClose(w, list);
   }
   $('done').addEventListener('click', close);
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && wall) close(); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && wall) { e.preventDefault(); close(); } });
   new ResizeObserver(fit).observe($('stage'));
 
   return {
@@ -369,6 +378,15 @@ export function createEditor({ onChange, onClose }) {
       items = structuredClone(record?.items ?? []);
       undo = [];
       touched = false;
+      const face = surface.kind === 'face';
+      for (const b of $('tools').children) if (b.dataset.tool) b.hidden = face && NOT_ON_FACE.includes(b.dataset.tool);
+      if (face) {
+        wallTool = tool;
+        if (NOT_ON_FACE.includes(tool)) tool = 'pen';
+      } else if (wallTool) {
+        tool = wallTool;
+        wallTool = null;
+      }
       if (tool === 'text') {
         size = surface.kind === 'door' ? 2 : 1;
         colour = surface.kind === 'door' ? '#fffdf7' : COLOURS[0][1];

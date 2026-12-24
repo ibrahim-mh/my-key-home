@@ -1,4 +1,4 @@
-// The house: one hall, six rooms, and the walls and doors you can write on.
+// The house: one hall, its rooms, and the walls and doors you can write on.
 import * as THREE from '../vendor/three.module.js';
 import { firstThings, kindOf, rect, scaleOf, windowBox } from './layout.js';
 import { drawItems } from './surface.js';
@@ -7,6 +7,7 @@ import { buildThing } from './things.js';
 const WALL_H = 3.2, HALF = 0.08;
 const DOOR_W = 1.3, DOOR_H = 2.3;
 const HALL = 2, DEPTH = 6, LENGTH = 6;
+const FRONT = 9; // where the hall begins, at the front door
 
 // Different colours and furniture, so each room is easy to remember.
 const ROOMS = [
@@ -16,7 +17,10 @@ const ROOMS = [
   { paint: '#f3e3b3', door: '#c58a1c', thing: 'sofa' },
   { paint: '#e2d3e6', door: '#74497f', thing: 'chest' },
   { paint: '#d9e3bf', door: '#5f7a2c', thing: 'plant' },
+  // The first door on the left. It came later, so it sits in front of room 1.
+  { id: 'makeup', label: 'Makeup room', side: -1, z0: LENGTH, paint: '#f7dbe2', door: '#c2557a', thing: 'vanity' },
 ];
+const MIRRORS = { vanity: 'makeup', wardrobe: 'clothes' }; // furniture you can use, and what it opens
 
 const mat = (color) => new THREE.MeshLambertMaterial({ color });
 
@@ -55,7 +59,7 @@ export function buildWorld() {
 
   const plaster = mat('#e9dfd0');
   const back = -3 * LENGTH;
-  const midZ = (3 + back) / 2, spanZ = 3 - back;
+  const midZ = (FRONT + back) / 2, spanZ = FRONT - back;
 
   // Floor and ceiling
   block(16.4, 0.1, spanZ + 0.4, 0, -0.05, midZ, mat('#9a7250'), false);
@@ -73,14 +77,15 @@ export function buildWorld() {
   scene.add(runner);
 
   // Hall ends and entrance
-  block(4.32, WALL_H, HALF * 2, 0, WALL_H / 2, 3, plaster);
+  block(4.32, WALL_H, HALF * 2, 0, WALL_H / 2, FRONT, plaster);
   block(4.32, WALL_H, HALF * 2, 0, WALL_H / 2, back, plaster);
-  for (const s of [-1, 1]) block(HALF * 2, WALL_H, 3, s * HALL, WALL_H / 2, 1.5, plaster);
+  for (const s of [-1, 1]) block(HALF * 2, WALL_H, 3, s * HALL, WALL_H / 2, FRONT - 1.5, plaster);
+  block(HALF * 2, WALL_H, LENGTH, HALL, WALL_H / 2, LENGTH / 2, plaster); // across from the makeup room
   const end = writable('hall-end', 'Hall wall', 'wall', 3.7, 3, '#e9dfd0', 0);
   end.position.set(0, WALL_H / 2, back + HALF + 0.01);
   scene.add(end);
   const entrance = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.4, 0.06), mat('#4a3528'));
-  entrance.position.set(0, 1.2, 3 - HALF - 0.02);
+  entrance.position.set(0, 1.2, FRONT - HALF - 0.02);
   scene.add(entrance);
 
   // Outer walls, and the walls between rooms
@@ -91,11 +96,14 @@ export function buildWorld() {
     }
   }
 
+  block(HALF * 2, WALL_H, LENGTH, -(HALL + DEPTH), WALL_H / 2, LENGTH / 2, plaster); // the makeup room
+  block(DEPTH, WALL_H, HALF * 2, -(HALL + DEPTH / 2), WALL_H / 2, LENGTH, plaster);
+
   ROOMS.forEach((room, n) => {
-    const s = n % 2 ? 1 : -1;
-    const z0 = -Math.floor(n / 2) * LENGTH, z1 = z0 - LENGTH, cz = (z0 + z1) / 2;
+    const s = room.side ?? (n % 2 ? 1 : -1);
+    const z0 = room.z0 ?? -Math.floor(n / 2) * LENGTH, z1 = z0 - LENGTH, cz = (z0 + z1) / 2;
     const cx = s * (HALL + DEPTH / 2);
-    const id = `room${n + 1}`, label = `Room ${n + 1}`;
+    const id = room.id ?? `room${n + 1}`, label = room.label ?? `Room ${n + 1}`;
 
     // Hall wall with a doorway
     const side = (LENGTH - DOOR_W) / 2;
@@ -187,6 +195,7 @@ export function setThings(room, things, cut = false) {
     const group = buildThing(t);
     group.userData.thing = t;
     putThing(room, group, t);
+    if (MIRRORS[t.k]) for (const m of group.children) m.userData.dress = MIRRORS[t.k];
     if (cut && t.k === 'wall') group.scale.y = 0.2;
     room.group.add(group);
     if (t.k === 'window') {

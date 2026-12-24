@@ -8,7 +8,7 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: manipulation;
   -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
-#hud, #builder, #view, #wall { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#hud, #builder, #dresser, #view, #wall { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
 button, input, textarea { font: inherit; }
 button {
@@ -96,6 +96,27 @@ button.main { background: var(--brass); color: #2b2108; border-color: var(--bras
 /* With the phone keyboard up there is only room for the wall and the words. */
 #editor.typing footer { display: none; }
 
+/* In front of the mirror */
+#dresser { position: fixed; inset: 0; display: flex; flex-direction: column; pointer-events: none; }
+#d-stage { flex: 1; min-height: 0; }
+#d-panel { pointer-events: auto; display: grid; gap: 10px; background: var(--deep); border-top: 1px solid var(--line);
+  padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+#d-tabs { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+#d-tabs button { background: none; border-color: transparent; }
+#d-tabs button[aria-pressed=true] { background: var(--brass); color: #2b2108; }
+#d-parts button { background: var(--night); }
+#d-parts button[aria-pressed=true] { background: var(--cream); }
+/* Always room for two rows, so the picture does not jump when you look around. */
+#d-pick { min-height: 92px; display: grid; align-content: center; }
+#d-choices button { background: var(--night); }
+#d-choices button[aria-pressed=true] { background: var(--cream); }
+#d-colours { gap: 6px; }
+#d-colours .none { width: auto; padding: 0 12px; border-radius: 20px; background: var(--night); }
+#d-colours .none[aria-pressed=true] { background: var(--cream); }
+#d-end { display: flex; justify-content: center; gap: 8px; }
+#d-end button { flex: 1; max-width: 260px; }
+@media (max-width: 380px) { #d-tabs button, #d-parts button { padding: 0 8px; } }
+
 /* Building a room */
 #builder { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; }
 #b-top { display: flex; align-items: center; gap: 8px; pointer-events: auto;
@@ -118,6 +139,9 @@ button.main { background: var(--brass); color: #2b2108; border-color: var(--bras
 
 /* Phone on its side: tools beside the wall instead of below it */
 @media (orientation: landscape) and (max-height: 500px) {
+  #dresser { flex-direction: row; }
+  #d-stage { min-width: 0; }
+  #d-panel { width: min(400px, 52vw); align-content: center; gap: 8px; overflow-y: auto; border-top: 0; border-left: 1px solid var(--line); }
   #editor:not(.typing) { display: grid; grid-template: auto 1fr auto / 1fr 290px; }
   #editor:not(.typing) header { grid-column: 1 / -1; }
   #editor:not(.typing) footer { grid-area: 2 / 2 / 4 / 3; overflow-y: auto; align-content: start; }
