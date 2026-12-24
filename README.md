@@ -39,7 +39,9 @@ The game is ready to be added to the Home Screen and to open without internet,
 but it must first be served from an `https` address. GitHub Pages does that: every
 push to `main` is tested and then `app/` goes online
 (`.github/workflows/pages.yml`). Run `npm run release` before every push, so
-phones notice the new version. Only the empty game goes online.
+phones notice the new version. A player gets it the next time they open the game,
+or when they press **Leave**. Never clear the browser's data to get an update: that
+also deletes the houses in it. Only the empty game goes online.
 Houses stay on the device they were made on.
 
 ## Keeping it for 20 years

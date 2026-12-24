@@ -1,14 +1,21 @@
 // Keeps a complete copy of the game (never your house) so it opens offline.
 // The two lines below are written by `npm run release`.
-const VERSION = 'd0d4c5665f40';
+const VERSION = 'dceeed598f86';
 const FILES = ["./","icons/icon-180.png","icons/icon-192.png","icons/icon-512.png","manifest.webmanifest","src/builder.js","src/character.js","src/colours.js","src/crypto.js","src/editor.js","src/layout.js","src/main.js","src/saver.js","src/stamps.js","src/store.js","src/surface.js","src/things.js","src/world.js","style.css","vendor/three.core.js","vendor/three.module.js"];
 
 const CACHE = `gameapp-${VERSION}`;
 
 self.addEventListener('install', (e) => {
   // All files or none, straight from the web, so versions never get mixed.
+  // The version in the address gets past older copies kept along the way.
   e.waitUntil(caches.open(CACHE)
-    .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
+    .then((c) => Promise.all(FILES.map(async (f) => {
+      const res = await fetch(`${f}?v=${VERSION}`, { cache: 'reload' });
+      if (!res.ok) throw new Error(`${f}: ${res.status}`);
+      await c.put(f, res);
+    })))
+    // Take over now. Otherwise the old version stays until every tab is closed.
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {

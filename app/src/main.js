@@ -608,7 +608,18 @@ document.addEventListener('gesturestart', (e) => e.preventDefault()); // no pinc
 // Lets the game open without internet once it lives on the web. Not used on
 // this computer, where it would only get in the way of changes.
 if ('serviceWorker' in navigator && !['localhost', '127.0.0.1'].includes(location.hostname)) {
-  navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Offline mode is off:', err));
+  const sw = navigator.serviceWorker, updating = !!sw.controller;
+  sw.register('sw.js').then((reg) => {
+    // A phone can keep the game open for days, so also look when it comes back.
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) reg.update().catch(() => {}); // no internet: try next time
+    });
+  }).catch((err) => console.warn('Offline mode is off:', err));
+  sw.addEventListener('controllerchange', () => {
+    // A new version is ready. Show it now if nobody is busy; if not, Leave loads it.
+    const busy = house || $('fields').disabled || $('key').value || $('name').value || !['new', 'open', 'kept'].includes(mode);
+    if (updating && !busy) location.reload();
+  });
 }
 
 let hiddenAt = 0;
