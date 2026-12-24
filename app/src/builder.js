@@ -1,0 +1,307 @@
+// Build mode: look into one room from above and move things with a finger.
+import * as THREE from '../vendor/three.module.js';
+import { swatches } from './colours.js';
+import { KINDS, LIMIT, nearestSpot, place, placeWindow } from './layout.js';
+import { buildThing } from './things.js';
+import { putThing, setThings } from './world.js';
+
+const $ = (id) => document.getElementById(id);
+
+/** Swipe a row sideways with a finger or the mouse, and let it glide a little. */
+function swipeable(row) {
+  let hold = null, glide = 0, swiped = false;
+  row.addEventListener('pointerdown', (e) => {
+    if (hold || e.button !== 0) return;
+    cancelAnimationFrame(glide);
+    swiped = false;
+    hold = { id: e.pointerId, x: e.clientX, from: row.scrollLeft, last: e.clientX, t: e.timeStamp, speed: 0 };
+  });
+  row.addEventListener('pointermove', (e) => {
+    if (hold?.id !== e.pointerId) return;
+    if (!swiped) {
+      if (Math.abs(e.clientX - hold.x) < 8) return;
+      swiped = true;
+      row.setPointerCapture(e.pointerId);
+    }
+    row.scrollLeft = hold.from - (e.clientX - hold.x);
+    const dt = Math.max(1, e.timeStamp - hold.t);
+    hold.speed = hold.speed * 0.6 + ((hold.last - e.clientX) / dt) * 0.4;
+    hold.last = e.clientX;
+    hold.t = e.timeStamp;
+  });
+  const end = (e) => {
+    if (hold?.id !== e.pointerId) return;
+    let speed = swiped && e.timeStamp - hold.t < 80 ? hold.speed : 0, at = row.scrollLeft, then = performance.now();
+    hold = null;
+    const step = (now) => {
+      const dt = Math.min(50, now - then);
+      then = now;
+      at += speed * dt;
+      row.scrollLeft = at;
+      speed *= 0.996 ** dt;
+      if (Math.abs(speed) > 0.02) glide = requestAnimationFrame(step);
+    };
+    if (speed) glide = requestAnimationFrame(step);
+  };
+  row.addEventListener('pointerup', end);
+  row.addEventListener('pointercancel', end);
+  // Letting go after a swipe must not press the button under the finger.
+  row.addEventListener('click', (e) => { if (swiped && e.detail) e.stopImmediatePropagation(); }, true);
+}
+
+export function createBuilder({ world, player, renderer, canvas, onChange, onClose }) {
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 80);
+  const outline = new THREE.Box3Helper(new THREE.Box3(), '#e7c15a');
+  outline.visible = false;
+  outline.material.depthTest = false; // seen even behind other furniture
+  outline.renderOrder = 1;
+  world.scene.add(outline);
+  const ray = new THREE.Raycaster(), floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), at = new THREE.Vector3();
+
+  let room = null, things = [], undo = [], selected = null, drag = null;
+
+  // ---- buttons
+
+  const catalogue = Object.entries(KINDS).map(([k, kind]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.add = k;
+    const pic = document.createElement('canvas');
+    pic.width = pic.height = 112;
+    b.append(pic, kind.name);
+    return b;
+  });
+  $('b-things').append(...catalogue);
+  swipeable($('b-things'));
+  $('b-colours').append(...swatches());
+
+  let pictured = false;
+  function drawPictures() {
+    if (pictured) return;
+    pictured = true;
+    const small = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    small.setSize(112, 112, false);
+    const scene = new THREE.Scene(), eye = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+    const sun = new THREE.DirectionalLight('#ffffff', 1.4);
+    sun.position.set(2, 5, 4);
+    scene.add(new THREE.HemisphereLight('#ffffff', '#b8a894', 2.4), sun);
+    const ball = new THREE.Sphere(), box = new THREE.Box3();
+    for (const b of catalogue) {
+      const thing = buildThing({ k: b.dataset.add });
+      scene.add(thing);
+      box.setFromObject(thing).getBoundingSphere(ball);
+      eye.position.copy(ball.center).add(new THREE.Vector3(0.5, 0.42, 1).normalize().multiplyScalar(ball.radius * 3.6));
+      eye.lookAt(ball.center);
+      small.render(scene, eye);
+      b.firstChild.getContext('2d').drawImage(small.domElement, 0, 0, 112, 112);
+      scene.remove(thing);
+    }
+    small.dispose();
+    small.forceContextLoss();
+  }
+
+  const groupOf = (t) => room.group.children.find((g) => g.userData.thing === t);
+
+  function refresh() {
+    const g = selected && groupOf(selected);
+    outline.visible = !!g;
+    if (g) {
+      room.group.updateMatrixWorld(true);
+      outline.box.setFromObject(g).expandByScalar(0.03);
+    }
+    $('b-item').classList.toggle('idle', !selected);
+    $('b-hint').hidden = !!selected;
+    $('b-name').textContent = selected ? KINDS[selected.k].name : '';
+    $('b-turn').hidden = !selected || ['window', 'rug', 'plant', 'lamp'].includes(selected.k);
+    $('b-undo').disabled = !undo.length;
+    for (const b of catalogue) b.disabled = things.length >= LIMIT;
+    for (const b of $('b-colours').children) b.setAttribute('aria-pressed', b.dataset.colour === selected?.c);
+  }
+
+  // ---- changes. Things are replaced, never edited, so undo can keep plain lists.
+
+  function commit(next, pick) {
+    undo.push(things);
+    if (undo.length > 100) undo.shift();
+    things = next;
+    selected = pick;
+    setThings(room, things, true);
+    refresh();
+    onChange(room, things);
+  }
+  const swap = (t, next) => commit(things.map((o) => (o === t ? next : o)), next);
+
+  /** Apply a turn or new size, then nudge it back inside the walls. */
+  function reshape(part) {
+    const next = { ...selected, ...part };
+    const spot = next.k === 'window' ? placeWindow(next, next.x, next.y) : nearestSpot(next, next.x, next.z, room.side);
+    if (spot) swap(selected, { ...next, ...spot });
+  }
+
+  function add(k) {
+    if (things.length >= LIMIT) return;
+    let t = { k, n: 1, c: KINDS[k].c };
+    if (k === 'window') {
+      const used = things.filter((o) => o.k === 'window' && o.on === 'far').map((o) => o.x);
+      const x = [0, -1.8, 1.8].find((p) => used.every((u) => Math.abs(u - p) > 1.2)) ?? 0;
+      t = { ...t, on: 'far', ...placeWindow(t, x, 0.25) };
+    } else {
+      t.r = room.side === 1 ? 3 : 1; // facing the door
+      const spot = nearestSpot(t, -room.side * 0.7, 0, room.side, things);
+      if (!spot) return;
+      t = { ...t, ...spot };
+    }
+    commit([...things, t], t);
+  }
+
+  $('b-things').addEventListener('click', (e) => {
+    const k = e.target.closest('button')?.dataset.add;
+    if (k && !drag) add(k);
+  });
+  $('b-turn').addEventListener('click', () => selected && reshape({ r: ((selected.r ?? 0) + 1) % 4 }));
+  $('b-size').addEventListener('click', () => selected && reshape({ n: ((selected.n ?? 1) + 1) % 3 }));
+  $('b-remove').addEventListener('click', () => selected && commit(things.filter((o) => o !== selected), null));
+  $('b-colours').addEventListener('click', (e) => {
+    const c = e.target.dataset.colour;
+    if (c && selected) swap(selected, { ...selected, c });
+  });
+  $('b-undo').addEventListener('click', () => {
+    if (!undo.length || drag) return;
+    things = undo.pop();
+    selected = null;
+    setThings(room, things, true);
+    refresh();
+    onChange(room, things);
+  });
+
+  // ---- fingers and mouse
+
+  function aim(e) {
+    const r = canvas.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera);
+    ray.far = Infinity;
+  }
+  /** Where the finger points on the floor, from the middle of the room. */
+  const onFloor = () => ray.ray.intersectPlane(floor, at) && { x: at.x - room.cx, z: at.z - room.cz };
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!room || drag || e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    aim(e);
+    let g = ray.intersectObject(room.group, true)[0]?.object;
+    while (g && !g.userData.thing) g = g.parent;
+    let t = g?.userData.thing;
+    const p = onFloor();
+    if (p && (!t || KINDS[t.k].flat)) {
+      // Fingers are big: a near miss still picks up small things.
+      const near = things.filter((o) => o.k !== 'window' && !KINDS[o.k].flat)
+        .map((o) => ({ o, far: Math.hypot(o.x - p.x, o.z - p.z) })).sort((a, b) => a.far - b.far)[0];
+      if (near?.far < 0.45) t = near.o;
+    }
+    selected = t ?? null;
+    if (t) drag = { id: e.pointerId, from: t, now: t, group: groupOf(t), grab: p && { x: p.x - t.x, z: p.z - t.z }, sx: e.clientX, sy: e.clientY };
+    refresh();
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (drag?.id !== e.pointerId) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6) return;
+    aim(e);
+    const t = drag.now;
+    let next = null;
+    if (t.k === 'window') {
+      const hit = ray.intersectObjects(Object.values(room.panels), false)[0];
+      if (!hit) return;
+      const on = Object.keys(room.panels).find((k) => room.panels[k] === hit.object);
+      hit.object.worldToLocal(at.copy(hit.point));
+      next = { on, ...placeWindow(t, at.x, at.y) };
+    } else {
+      const p = onFloor();
+      if (!p) return;
+      const x = p.x - drag.grab.x, z = p.z - drag.grab.z;
+      // Slide along the doorway instead of getting stuck on it.
+      next = place(t, x, z, room.side) ?? place(t, x, t.z, room.side) ?? place(t, t.x, z, room.side);
+    }
+    if (!next) return;
+    drag.moved = true;
+    drag.now = { ...t, ...next };
+    putThing(room, drag.group, drag.now);
+    room.group.updateMatrixWorld(true);
+    outline.box.setFromObject(drag.group).expandByScalar(0.03);
+  });
+
+  const release = (e) => {
+    if (drag?.id !== e.pointerId) return;
+    const d = drag;
+    drag = null;
+    if (d.moved) swap(d.from, d.now);
+  };
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+
+  // ---- camera: far enough back that the whole room fits above the buttons
+
+  function fit() {
+    if (!room) return;
+    const W = innerWidth, H = innerHeight;
+    const top = $('b-top').getBoundingClientRect().bottom, bottom = $('b-panel').getBoundingClientRect().top;
+    const free = Math.max(120, bottom - top);
+    camera.clearViewOffset();
+    camera.aspect = W / free;
+    camera.updateProjectionMatrix();
+    const back = new THREE.Vector3(-room.side * 0.62, 0.78, 0).normalize();
+    const middle = new THREE.Vector3(room.cx, 0.9, room.cz), corner = new THREE.Vector3();
+    for (let far = 5; far < 60; far += 0.25) {
+      camera.position.copy(middle).addScaledVector(back, far);
+      camera.lookAt(middle);
+      camera.updateMatrixWorld(true);
+      const fits = [-3.1, 3.1].every((x) => [-3.1, 3.1].every((z) => [0, 3.2].every((y) => {
+        if (y && Math.sign(x) !== room.side) return true; // the hall side has no wall here
+        corner.set(room.cx + x, y, room.cz + z).project(camera);
+        return Math.abs(corner.x) < 0.97 && Math.abs(corner.y) < 0.97;
+      })));
+      if (fits) break;
+    }
+    camera.setViewOffset(W, free, 0, -top, W, H);
+  }
+  new ResizeObserver(fit).observe($('b-panel'));
+
+  const look = (building) => {
+    world.ceiling.visible = player.visible = !building;
+    for (const m of room.front) m.visible = !building;
+  };
+
+  function close() {
+    if (!room) return;
+    if (drag?.moved) swap(drag.from, drag.now);
+    const r = room;
+    setThings(r, things);
+    look(false);
+    drag = selected = null;
+    outline.visible = false;
+    room = null;
+    $('builder').hidden = true;
+    onClose(r);
+  }
+  $('b-done').addEventListener('click', close);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && room) close(); });
+
+  return {
+    get room() { return room; },
+    open(r) {
+      room = r;
+      things = r.things;
+      undo = [];
+      selected = null;
+      $('b-room').textContent = `Build ${r.label.toLowerCase()}`;
+      $('builder').hidden = false;
+      drawPictures();
+      setThings(r, things, true);
+      look(true);
+      refresh();
+      fit();
+    },
+    fit,
+    draw() { renderer.render(world.scene, camera); },
+  };
+}

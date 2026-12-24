@@ -1,0 +1,6 @@
+node_modules/
+.claude/
+*.log
+# Saved copies of houses must never go online
+gameapp-*.json
+mykeyhome-*.json

@@ -1,0 +1,12 @@
+{
+  "name": "mykeyhome",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "start:old": "node server.mjs 5178",
+    "release": "node scripts/release.mjs",
+    "test": "node --test"
+  }
+}
