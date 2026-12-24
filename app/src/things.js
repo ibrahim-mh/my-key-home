@@ -2,6 +2,7 @@
 // cylinders and balls. The back of every thing is towards -z.
 import * as THREE from '../vendor/three.module.js';
 import { KINDS, scaleOf } from './layout.js';
+import { ownMesh } from './own.js';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 const TUBE = new THREE.CylinderGeometry(0.5, 0.5, 1, 28);
@@ -116,7 +117,8 @@ export function buildThing(t) {
     m.position.set(x, y, z);
     group.add(m);
   };
-  MAKE[t.k]({
+  if (t.k === 'own') group.add(ownMesh(t.m));
+  else MAKE[t.k]({
     box: (c, w, h, d, x, y, z, g) => add(BOX, c, w, h, d, x, y, z, g),
     ball: (c, w, h, d, x, y, z, g) => add(BALL, c, w, h, d, x, y, z, g),
     tube: (c, w, h, x, y, z, g) => add(TUBE, c, w, h, w, x, y, z, g),

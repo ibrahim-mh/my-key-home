@@ -6,14 +6,14 @@
 export const FORMAT = 'gameapp-house';
 const ITERATIONS = 600_000;
 
-const toB64 = (bytes) => {
+export const toB64 = (bytes) => {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
     s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   }
   return btoa(s);
 };
-const fromB64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+export const fromB64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
 // No I, L, O or U, so a key written on paper cannot be misread.
 const LETTERS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';

@@ -33,6 +33,10 @@ Walk into a room and press **Build room**. Add walls, windows and furniture, dra
 them with a finger or the mouse, and turn, resize or colour them. The doorway
 always stays free, so a room can never lock you out.
 
+**My own 3D** puts your real furniture in the room: choose a `.glb` file, for example
+one made from a photo on a photo-to-3D site, and type how long the thing really is.
+The game shrinks the file and keeps it inside the locked house.
+
 ## On a phone
 
 The game is ready to be added to the Home Screen and to open without internet,
@@ -70,7 +74,8 @@ binary value is base64:
 - `data`: the encrypted bytes, with the 16-byte GCM tag at the end.
 
 Decrypted, it is JSON again. `rooms` holds the furniture of each room that was
-changed (`app/src/layout.js` explains the numbers). `me` is `boy` or `girl`. `surfaces` holds each wall and door with the date
+changed (`app/src/layout.js` explains the numbers). `me` is `boy` or `girl`. `models` holds
+the player's own 3D models (`app/src/own.js` explains them). `surfaces` holds each wall and door with the date
 (`at`) and `items`, in the order they were made: `text` (`v` is the words), `pen`
 and `spray` strokes, `stamp` and `fill` (the wall's colour). Sizes and positions
 are in metres from the top-left corner. `test/crypto.test.js` has a working
@@ -83,6 +88,7 @@ example that opens a house without the game's code.
 - `app/src/world.js`: the rooms, doors and walls
 - `app/src/character.js`: the boy and the girl
 - `app/src/layout.js`, `things.js`, `builder.js`: furniture, windows and building
+- `app/src/glb.js`, `own.js`: the player's own 3D models
 - `app/src/surface.js`, `stamps.js`, `editor.js`: writing and painting on walls
 - `app/src/main.js`: walking, camera, buttons and the front door
 - `app/sw.js`, `manifest.webmanifest`, `icons/`: installing and offline use

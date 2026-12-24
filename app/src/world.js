@@ -1,6 +1,6 @@
 // The house: one hall, six rooms, and the walls and doors you can write on.
 import * as THREE from '../vendor/three.module.js';
-import { KINDS, firstThings, rect, scaleOf, windowBox } from './layout.js';
+import { firstThings, kindOf, rect, scaleOf, windowBox } from './layout.js';
 import { drawItems } from './surface.js';
 import { buildThing } from './things.js';
 
@@ -179,7 +179,7 @@ export function putThing(room, group, t) {
  * `cut` keeps wall pieces low, to see behind them while building.
  */
 export function setThings(room, things, cut = false) {
-  room.things = things.filter((t) => KINDS[t.k]);
+  room.things = things.filter(kindOf);
   room.group.clear();
   room.boxes.length = 0;
   for (const p of Object.values(room.panels)) p.userData.surface.windows = [];
@@ -193,11 +193,11 @@ export function setThings(room, things, cut = false) {
       const { surface } = room.panels[t.on].userData;
       surface.windows.push(windowBox(t));
       for (const m of group.children) m.userData.surface = surface; // tap through to the wall
-    } else if (!KINDS[t.k].flat) {
+    } else if (!kindOf(t).flat) {
       const r = rect(t);
       room.boxes.push({
         x0: room.cx + r.x0, x1: room.cx + r.x1, z0: room.cz + r.z0, z1: room.cz + r.z1,
-        low: KINDS[t.k].h * scaleOf(t).y < 1.5, // the camera can look over it
+        low: kindOf(t).h * scaleOf(t).y < 1.5, // the camera can look over it
       });
     }
   }

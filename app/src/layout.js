@@ -2,6 +2,7 @@
 //
 // A thing on the floor: { k:kind, x, z, r:quarter turns, n:size 0-2, c:colour }
 //   x and z are metres from the middle of the room.
+// The player's own model: the same with k:'own' and m:its id, and no colour.
 // A window:             { k:'window', on:'far'|'a'|'b', x, y, n, c }
 //   x and y are metres from the middle of that wall.
 
@@ -22,6 +23,12 @@ export const KINDS = {
   rug: { name: 'Rug', w: 2.8, d: 2.8, h: 0.02, c: '#c22f2f', flat: true },
 };
 export const LIMIT = 80;
+
+let own = {}; // id -> { name, w, d, h }
+export const setOwnKinds = (kinds) => { own = kinds; };
+/** What a thing is, or undefined if this house does not know it. */
+export const kindOf = (t) => (t.k === 'own' ? own[t.m] : KINDS[t.k]);
+
 const SCALE = [0.75, 1, 1.35], WALL_LENGTH = [0.5, 1, 1.5];
 
 export const HALF_ROOM = 2.9;              // middle of the room to a wall's face
@@ -40,7 +47,7 @@ export function scaleOf(t) {
 
 /** Floor space taken, along x and z. */
 export function footprint(t) {
-  const kind = KINDS[t.k], s = scaleOf(t), w = kind.w * s.x, d = kind.d * s.z;
+  const kind = kindOf(t), s = scaleOf(t), w = kind.w * s.x, d = kind.d * s.z;
   return (t.r ?? 0) % 2 ? { x: d, z: w } : { x: w, z: d };
 }
 
@@ -64,13 +71,13 @@ export function place(t, x, z, side) {
     x: round(clamp(x, Math.max(0, HALF_ROOM - f.x / 2))),
     z: round(clamp(z, Math.max(0, HALF_ROOM - f.z / 2))),
   };
-  if (!KINDS[t.k].flat && overlap(rect({ ...t, ...spot }), doorway(side))) return null;
+  if (!kindOf(t).flat && overlap(rect({ ...t, ...spot }), doorway(side))) return null;
   return spot;
 }
 
 /** The closest spot that works, away from `others` when there is space. */
 export function nearestSpot(t, x, z, side, others = []) {
-  const taken = KINDS[t.k].flat ? [] : others.filter((o) => o.k !== 'window' && !KINDS[o.k]?.flat).map(rect);
+  const taken = kindOf(t).flat ? [] : others.filter((o) => o.k !== 'window' && !kindOf(o)?.flat).map(rect);
   let best = null, spare = null;
   for (let i = -12; i <= 12; i++) {
     for (let j = -12; j <= 12; j++) {

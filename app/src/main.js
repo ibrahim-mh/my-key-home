@@ -6,6 +6,7 @@ import { createBuilder } from './builder.js';
 import { buildCharacter, portraits } from './character.js';
 import { buildWorld, paintSurface, roomAt, setThings, showRoom } from './world.js';
 import { createEditor } from './editor.js';
+import { setModels } from './own.js';
 
 const $ = (id) => document.getElementById(id);
 const touch = matchMedia('(pointer: coarse)').matches;
@@ -14,7 +15,7 @@ const touch = matchMedia('(pointer: coarse)').matches;
 
 let lock = null;   // encryption key, only ever in memory
 let current = null; // { id, name, kept } of the open house
-let house = null;  // { version, created, me: 'boy' | 'girl', surfaces: { id: { at, items } }, doors: { id: open }, rooms: { id: { at, things } } }
+let house = null;  // { version, created, me: 'boy' | 'girl', surfaces: { id: { at, items } }, doors: { id: open }, rooms: { id: { at, things } }, models: { id: model } }
 const newHouse = (who) => ({ version: 1, created: new Date().toISOString(), me: who, surfaces: {}, doors: {}, rooms: {} });
 
 // ---------------------------------------------------------------- saving
@@ -93,6 +94,11 @@ const editor = createEditor({
 
 builder = createBuilder({
   world, player, renderer, canvas,
+  models: () => house.models ?? {},
+  onModels(models) {
+    house.models = models;
+    saver.soon();
+  },
   onChange(room, things) {
     (house.rooms ??= {})[room.id] = { at: new Date().toISOString(), things };
     saver.soon();
@@ -422,6 +428,7 @@ function become(who) {
 function enter() {
   become(house.me ?? 'boy');
   for (const s of world.surfaces.values()) if (house.surfaces[s.id]) paintSurface(s, house.surfaces[s.id].items);
+  setModels(house.models ?? {});
   for (const r of world.rooms) setThings(r, house.rooms?.[r.id]?.things ?? r.first);
   for (const d of world.doors) {
     d.open = !!house.doors[d.id];

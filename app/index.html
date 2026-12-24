@@ -85,6 +85,23 @@
       </div>
       <div id="b-things"></div>
     </div>
+    <dialog id="b-own" aria-labelledby="own-title">
+      <h2 id="own-title">Your own 3D furniture</h2>
+      <p>Put a real thing from your home in the house. Take a photo of it, turn the photo into a 3D file (.glb) on a photo-to-3D site, then choose that file here. The file stays inside your house.</p>
+      <p id="own-error" role="alert"></p>
+      <form id="own-new" hidden>
+        <canvas id="own-pic" width="360" height="360" aria-label="Picture of the model"></canvas>
+        <label for="own-name">Name</label>
+        <input id="own-name" type="text" maxlength="20" autocomplete="off">
+        <label for="own-long">Longest side in real life, in cm</label>
+        <input id="own-long" type="number" inputmode="numeric" min="10" max="400" value="200" required>
+        <button class="main" type="submit">Put it in the room</button>
+      </form>
+      <button id="own-choose" type="button"></button>
+      <input id="own-file" type="file" hidden>
+      <div id="own-have" hidden><h3>In your house</h3><ul id="own-list"></ul></div>
+      <button id="own-close" type="button">Close</button>
+    </dialog>
   </section>
 
   <main id="gate">

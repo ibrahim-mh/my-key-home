@@ -1,7 +1,8 @@
 // Build mode: look into one room from above and move things with a finger.
 import * as THREE from '../vendor/three.module.js';
 import { swatches } from './colours.js';
-import { KINDS, LIMIT, nearestSpot, place, placeWindow } from './layout.js';
+import { KINDS, LIMIT, kindOf, nearestSpot, place, placeWindow } from './layout.js';
+import { MOST_MODELS, posed, readModel, resized, setModels } from './own.js';
 import { buildThing } from './things.js';
 import { putThing, setThings } from './world.js';
 
@@ -49,7 +50,7 @@ function swipeable(row) {
   row.addEventListener('click', (e) => { if (swiped && e.detail) e.stopImmediatePropagation(); }, true);
 }
 
-export function createBuilder({ world, player, renderer, canvas, onChange, onClose }) {
+export function createBuilder({ world, player, renderer, canvas, models, onChange, onModels, onClose }) {
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 80);
   const outline = new THREE.Box3Helper(new THREE.Box3(), '#e7c15a');
   outline.visible = false;
@@ -71,33 +72,46 @@ export function createBuilder({ world, player, renderer, canvas, onChange, onClo
     b.append(pic, kind.name);
     return b;
   });
-  $('b-things').append(...catalogue);
+  const mine = document.createElement('button'); // opens the page for own 3D models
+  mine.type = 'button';
+  mine.id = 'b-mine';
+  mine.append(Object.assign(document.createElement('span'), { textContent: '+' }), 'My own 3D');
+  $('b-things').append(mine, ...catalogue);
   swipeable($('b-things'));
   $('b-colours').append(...swatches());
 
-  let pictured = false;
-  function drawPictures() {
-    if (pictured) return;
-    pictured = true;
+  /** Draws each [canvas, thing] with its own small renderer. */
+  function snap(pairs) {
     const small = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    small.setSize(112, 112, false);
     const scene = new THREE.Scene(), eye = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
     const sun = new THREE.DirectionalLight('#ffffff', 1.4);
     sun.position.set(2, 5, 4);
     scene.add(new THREE.HemisphereLight('#ffffff', '#b8a894', 2.4), sun);
     const ball = new THREE.Sphere(), box = new THREE.Box3();
-    for (const b of catalogue) {
-      const thing = buildThing({ k: b.dataset.add });
+    for (const [pic, thing] of pairs) {
+      small.setSize(pic.width, pic.height, false);
       scene.add(thing);
       box.setFromObject(thing).getBoundingSphere(ball);
       eye.position.copy(ball.center).add(new THREE.Vector3(0.5, 0.42, 1).normalize().multiplyScalar(ball.radius * 3.6));
+      eye.near = ball.radius * 0.5;
+      eye.far = ball.radius * 10;
+      eye.updateProjectionMatrix();
       eye.lookAt(ball.center);
       small.render(scene, eye);
-      b.firstChild.getContext('2d').drawImage(small.domElement, 0, 0, 112, 112);
+      const g = pic.getContext('2d');
+      g.clearRect(0, 0, pic.width, pic.height);
+      g.drawImage(small.domElement, 0, 0);
       scene.remove(thing);
     }
     small.dispose();
     small.forceContextLoss();
+  }
+
+  let pictured = false;
+  function drawPictures() {
+    if (pictured) return;
+    pictured = true;
+    snap(catalogue.map((b) => [b.firstChild, buildThing({ k: b.dataset.add })]));
   }
 
   const groupOf = (t) => room.group.children.find((g) => g.userData.thing === t);
@@ -111,10 +125,11 @@ export function createBuilder({ world, player, renderer, canvas, onChange, onClo
     }
     $('b-item').classList.toggle('idle', !selected);
     $('b-hint').hidden = !!selected;
-    $('b-name').textContent = selected ? KINDS[selected.k].name : '';
+    $('b-name').textContent = selected ? kindOf(selected).name : '';
     $('b-turn').hidden = !selected || ['window', 'rug', 'plant', 'lamp'].includes(selected.k);
     $('b-undo').disabled = !undo.length;
-    for (const b of catalogue) b.disabled = things.length >= LIMIT;
+    $('b-colours').hidden = selected?.k === 'own';
+    for (const b of $('b-things').querySelectorAll('[data-add]')) b.disabled = things.length >= LIMIT;
     for (const b of $('b-colours').children) b.setAttribute('aria-pressed', b.dataset.colour === selected?.c);
   }
 
@@ -138,9 +153,9 @@ export function createBuilder({ world, player, renderer, canvas, onChange, onClo
     if (spot) swap(selected, { ...next, ...spot });
   }
 
-  function add(k) {
+  function add(k, m) {
     if (things.length >= LIMIT) return;
-    let t = { k, n: 1, c: KINDS[k].c };
+    let t = k === 'own' ? { k, m, n: 1 } : { k, n: 1, c: KINDS[k].c };
     if (k === 'window') {
       const used = things.filter((o) => o.k === 'window' && o.on === 'far').map((o) => o.x);
       const x = [0, -1.8, 1.8].find((p) => used.every((u) => Math.abs(u - p) > 1.2)) ?? 0;
@@ -155,8 +170,8 @@ export function createBuilder({ world, player, renderer, canvas, onChange, onClo
   }
 
   $('b-things').addEventListener('click', (e) => {
-    const k = e.target.closest('button')?.dataset.add;
-    if (k && !drag) add(k);
+    const { add: k, model } = e.target.closest('button')?.dataset ?? {};
+    if (k && !drag) add(k, model);
   });
   $('b-turn').addEventListener('click', () => selected && reshape({ r: ((selected.r ?? 0) + 1) % 4 }));
   $('b-size').addEventListener('click', () => selected && reshape({ n: ((selected.n ?? 1) + 1) % 3 }));
@@ -173,6 +188,120 @@ export function createBuilder({ world, player, renderer, canvas, onChange, onClo
     refresh();
     onChange(room, things);
   });
+
+  // ---- the player's own 3D models
+
+  let fresh = null; // a chosen file, not in the house yet
+  let choice = 0;
+
+  function picture(size) {
+    const pic = document.createElement('canvas');
+    pic.width = pic.height = size;
+    return pic;
+  }
+
+  /** Buttons in the row and the list on the page, for every model in the house. */
+  async function showModels() {
+    const all = Object.entries(models()), pairs = [];
+    for (const b of $('b-things').querySelectorAll('[data-model]')) b.remove();
+    mine.after(...all.map(([id, model]) => {
+      const b = document.createElement('button'), pic = picture(112);
+      b.type = 'button';
+      b.dataset.add = 'own';
+      b.dataset.model = id;
+      const name = document.createElement('span');
+      name.textContent = model.name;
+      b.append(pic, name);
+      pairs.push([pic, model]);
+      return b;
+    }));
+    $('own-list').replaceChildren(...all.map(([id, model]) => {
+      const row = document.createElement('li'), b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = 'Delete';
+      b.setAttribute('aria-label', `Delete ${model.name}`);
+      b.addEventListener('click', () => forget(id));
+      row.append(model.name, b);
+      return row;
+    }));
+    $('own-have').hidden = !all.length;
+    if (pairs.length) snap(await Promise.all(pairs.map(async ([pic, model]) => [pic, await posed(model)])));
+  }
+
+  function showPage(text = '') {
+    $('own-error').textContent = text;
+    $('own-new').hidden = !fresh;
+    $('own-choose').textContent = fresh ? 'Choose another file' : 'Choose a 3D file (.glb)';
+    $('own-choose').disabled = false;
+    $('own-choose').classList.toggle('main', !fresh);
+  }
+  mine.addEventListener('click', () => {
+    fresh = null;
+    showPage();
+    $('b-own').showModal();
+  });
+  $('own-close').addEventListener('click', () => $('b-own').close());
+  $('b-own').addEventListener('close', () => {
+    choice++;
+    fresh = null;
+    setModels(models()); // lets go of a file that was looked at but not used
+  });
+  $('own-choose').addEventListener('click', () => $('own-file').click());
+  $('own-file').addEventListener('change', async () => {
+    const file = $('own-file').files[0], turn = ++choice;
+    $('own-file').value = '';
+    if (!file) return;
+    fresh = null;
+    showPage();
+    $('own-choose').disabled = true;
+    $('own-choose').textContent = 'Making it fit for your house…';
+    await new Promise((r) => setTimeout(r, 50)); // let the words appear first
+    try {
+      const model = await readModel(file);
+      const thing = await posed(model);
+      if (turn !== choice) return; // the page was closed meanwhile
+      fresh = model;
+      showPage();
+      snap([[$('own-pic'), thing]]);
+      $('own-name').value = file.name.replace(/\.[^.]*$/, '').replace(/[-_]+/g, ' ').slice(0, 20).trim() || 'My couch';
+    } catch (err) {
+      if (err.code !== 'BAD_MODEL') console.error(err);
+      if (turn === choice) showPage(err.message);
+    }
+  });
+  $('own-new').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (Object.keys(models()).length >= MOST_MODELS) return showPage(`A house can hold ${MOST_MODELS} own models. Delete one first.`);
+    const id = crypto.randomUUID().slice(0, 8);
+    const next = { ...models(), [id]: { ...resized(fresh, $('own-long').value / 100), name: $('own-name').value.trim() || 'My model' } };
+    setModels(next);
+    onModels(next);
+    $('b-own').close();
+    showModels();
+    add('own', id);
+  });
+  function forget(id) {
+    const { [id]: gone, ...next } = models();
+    if (!confirm(`Delete "${gone.name}"? It also disappears from every room, and Undo cannot bring it back.`)) return;
+    undo = [];
+    selected = null;
+    const stays = (t) => t.m !== id;
+    for (const r of world.rooms) {
+      if (r === room || r.things.every(stays)) continue;
+      const left = r.things.filter(stays);
+      setThings(r, left);
+      onChange(r, left);
+    }
+    if (!things.every(stays)) {
+      things = things.filter(stays);
+      onChange(room, things);
+    }
+    setThings(room, things, true);
+    setModels(next);
+    onModels(next);
+    refresh();
+    showModels();
+  }
 
   // ---- fingers and mouse
 
@@ -192,9 +321,9 @@ export function createBuilder({ world, player, renderer, canvas, onChange, onClo
     while (g && !g.userData.thing) g = g.parent;
     let t = g?.userData.thing;
     const p = onFloor();
-    if (p && (!t || KINDS[t.k].flat)) {
+    if (p && (!t || kindOf(t).flat)) {
       // Fingers are big: a near miss still picks up small things.
-      const near = things.filter((o) => o.k !== 'window' && !KINDS[o.k].flat)
+      const near = things.filter((o) => o.k !== 'window' && !kindOf(o).flat)
         .map((o) => ({ o, far: Math.hypot(o.x - p.x, o.z - p.z) })).sort((a, b) => a.far - b.far)[0];
       if (near?.far < 0.45) t = near.o;
     }
@@ -284,7 +413,7 @@ export function createBuilder({ world, player, renderer, canvas, onChange, onClo
     onClose(r);
   }
   $('b-done').addEventListener('click', close);
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && room) close(); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && room && !$('b-own').open) close(); });
 
   return {
     get room() { return room; },
@@ -296,6 +425,7 @@ export function createBuilder({ world, player, renderer, canvas, onChange, onClo
       $('b-room').textContent = `Build ${r.label.toLowerCase()}`;
       $('builder').hidden = false;
       drawPictures();
+      showModels();
       setThings(r, things, true);
       look(true);
       refresh();

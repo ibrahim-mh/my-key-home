@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HALF_ROOM, KINDS, firstThings, nearestSpot, place, placeWindow, rect, windowBox } from '../app/src/layout.js';
+import { HALF_ROOM, KINDS, firstThings, kindOf, nearestSpot, place, placeWindow, rect, setOwnKinds, windowBox } from '../app/src/layout.js';
 
 const floorKinds = Object.keys(KINDS).filter((k) => k !== 'window');
 const E = 0.002; // rounding
@@ -52,4 +52,16 @@ test('the furniture every room starts with fits', () => {
   for (const k of ['bed', 'desk', 'shelf', 'sofa', 'chest', 'plant']) for (const side of [-1, 1]) {
     for (const t of firstThings(k, '#123456', side)) assert.deepEqual(place(t, t.x, t.z, side), { x: t.x, z: t.z }, k);
   }
+});
+
+test('own models follow the same rules as other furniture', () => {
+  setOwnKinds({ couch: { name: 'My couch', w: 2.4, d: 1, h: 0.9 } });
+  for (const n of [0, 1, 2]) for (const r of [0, 1, 2, 3]) for (const side of [-1, 1]) {
+    const t = { k: 'own', m: 'couch', n, r }, spot = nearestSpot(t, 9, 9, side);
+    const b = rect({ ...t, ...spot });
+    assert.ok(b.x0 >= -HALF_ROOM - 1e-3 && b.x1 <= HALF_ROOM + 1e-3 && b.z0 >= -HALF_ROOM - 1e-3 && b.z1 <= HALF_ROOM + 1e-3);
+    assert.equal(place(t, -side * 2.9, 0, side), null); // not in the doorway
+  }
+  assert.equal(kindOf({ k: 'own', m: 'gone' }), undefined);
+  setOwnKinds({});
 });
