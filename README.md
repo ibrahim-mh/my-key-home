@@ -9,9 +9,10 @@ who uses that browser can walk in: press **Leave**, then **Lock on this browser*
 to make it ask for the key. Several people can each have their own house on one
 device. House names can always be read by anyone using the device.
 
-Nobody else can enter. There is no account and no server, and the game's page is
-not able to send anything anywhere. The one exception is a photo you choose to turn
-into furniture; see **Your own furniture**.
+Nobody else can enter. There is no account. A house stays on the device unless you
+choose **Keep my house online**, and then only the locked house is sent; see **Kept
+online**. A photo you choose to turn into furniture is the one other thing that can
+leave; see **Your own furniture**.
 
 ## Play
 
@@ -54,6 +55,46 @@ sandboxed frame: the browser does not let it read the houses, the keys or the ga
 it can reach only that service. Check the service's licence before selling anything
 made with it.
 
+## Kept online
+
+Optional, for each house. The game locks the house first and sends the locked house to
+our server, again after a minute's pause in the playing and when you leave. On another
+device, **Bring my house with its key** needs only the key.
+
+- The server never gets the key, the name or anything inside. The address of a house is
+  made from its key (HKDF-SHA256, empty salt, info `mykeyhome online address 1`, 32
+  bytes as base64url), and the server stores only a fingerprint of that. It can see
+  that a locked house exists, how big it is and the day it was last saved. Cloudflare,
+  which runs it, sees internet addresses, as every host does.
+- Only keys made by the game can go online, because a key someone made up can be guessed.
+- A lost key cannot be recovered by anyone.
+- Changed on two devices at once? Nothing is overwritten. The online one stays, and the
+  other becomes a second house in the list.
+- **Take it off the internet** deletes the online copy. **Change the key** moves it.
+
+## The server
+
+In `server/`: a Cloudflare Worker, with the locked houses in KV and a small list in D1.
+It is meant for the Workers Free plan, where all three stop with an error at their limits
+instead of charging. R2 has more room, but charges above its free amount, so it is not used.
+The server's own limits (`LIMITS` in `server/houses.js`) are just inside the free ones.
+It writes no logs.
+
+To run it on this computer:
+
+    cd server
+    npm install
+    npm run setup:local
+    npm start
+
+`app/src/server.js` holds its address, and `connect-src` in `app/index.html` must have
+the same one. While it is empty the game does not mention keeping houses online.
+
+To put it online the first time, in `server/`: `npx wrangler login`, then
+`npx wrangler kv namespace create mykeyhome-houses` and `npx wrangler d1 create mykeyhome`.
+Put both ids in `wrangler.jsonc`, then run
+`npx wrangler d1 migrations apply mykeyhome --remote` and `npx wrangler deploy`.
+
 ## On a phone
 
 The game is ready to be added to the Home Screen and to open without internet,
@@ -62,14 +103,14 @@ push to `main` is tested and then `app/` goes online
 (`.github/workflows/pages.yml`). Run `npm run release` before every push, so
 phones notice the new version. A player gets it the next time they open the game,
 or when they press **Leave**. Never clear the browser's data to get an update: that
-also deletes the houses in it. Only the empty game goes online.
-Houses stay on the device they were made on.
+also deletes the houses in it. Only the empty game goes online this way.
 
 ## Keeping it for 20 years
 
 - Keep two things away from the browser: the key and the house file. Together they
   open the house in any browser with **Open a saved house**. One without the other
-  is useless, and nobody can recover a lost key.
+  is useless, and nobody can recover a lost key. For a house kept online the key is
+  enough, but a file of your own does not depend on our server still being there.
 - Houses are stored in the browser (IndexedDB). Clearing its data deletes them, and
   browsers sometimes do that by themselves. Safari can do it after a week without
   a visit, but not to the app on the Home Screen.
@@ -102,6 +143,7 @@ example that opens a house without the game's code.
 
 - `app/src/crypto.js`: locking and unlocking the house
 - `app/src/saver.js`, `store.js`: saving, copies and importing
+- `app/src/online.js`, `server/houses.js`: the online copy, on both sides
 - `app/src/world.js`: the rooms, doors and walls
 - `app/src/layout.js`, `things.js`, `builder.js`: furniture, windows and building
 - `app/src/look.js`, `face.js`, `character.js`, `dresser.js`: what you can wear, the

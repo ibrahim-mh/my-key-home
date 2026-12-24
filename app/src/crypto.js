@@ -22,6 +22,9 @@ const inFours = (s) => s.match(/.{4}/g).join('-');
 /** A new random key (100 bits), like K7QM-2F9D-XA4T-8RWE-51NC. */
 export const makeKey = () => inFours([...crypto.getRandomValues(new Uint8Array(20))].map((b) => LETTERS[b & 31]).join(''));
 
+/** Whether a key was made by the game, and so cannot be guessed. */
+export const isMadeKey = (key) => /^([0-9A-HJKMNP-TV-Z]{4}-){4}[0-9A-HJKMNP-TV-Z]{4}$/.test(key);
+
 /** A made key typed by hand (small letters, spaces, O for 0) in its exact form. Other text comes back as it was. */
 export function tidyKey(typed) {
   const s = typed.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');

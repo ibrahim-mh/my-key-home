@@ -1,8 +1,9 @@
 // Where the sealed (already encrypted) houses live on this device.
-// Each house is { id, name, made, sealed, key, edits, copied }.
+// Each house is { id, name, made, sealed, key, edits, copied, online }.
 // `key` is there only while the house is kept open on this browser: whoever can
 // use the browser can then walk in. Locking the house removes it.
 // `edits` counts saves and `copied` is that count at the last saved copy.
+// `online` is there only while the house is kept online (see online.js).
 
 const opening = new Promise((resolve, reject) => {
   const req = indexedDB.open('gameapp', 1);
@@ -26,21 +27,26 @@ async function change(mode, work) {
 
 export async function list() {
   const all = await change('readonly', (s, done) => { s.getAll().onsuccess = (e) => done(e.target.result); });
-  return all.sort((a, b) => a.made.localeCompare(b.made)).map(({ id, name, key }) => ({ id, name, kept: !!key }));
+  return all.sort((a, b) => a.made.localeCompare(b.made)).map(({ id, name, key, online }) => ({ id, name, kept: !!key, online: !!online }));
 }
 
-const read = (id) => change('readonly', (s, done) => { s.get(id).onsuccess = (e) => done(e.target.result); });
+export const read = (id) => change('readonly', (s, done) => { s.get(id).onsuccess = (e) => done(e.target.result); });
 export const load = async (id) => (await read(id))?.sealed;
 export const keyOf = async (id) => (await read(id))?.key;
 
+/** The house here that is kept online at this place, if any. */
+export const withPlace = (place) => change('readonly', (s, done) => {
+  s.getAll().onsuccess = (e) => done(e.target.result.find((h) => h.online?.place === place));
+});
+
 /** `key` keeps the house open on this browser. `copied`: it came from a saved copy. */
-export async function create(name, sealed, { key, copied = false } = {}) {
+export async function create(name, sealed, { key, copied = false, online } = {}) {
   const id = crypto.randomUUID();
-  await change('readwrite', (s) => s.add({ id, name, made: new Date().toISOString(), sealed, key, edits: 1, copied: copied ? 1 : 0 }));
+  await change('readwrite', (s) => s.add({ id, name, made: new Date().toISOString(), sealed, key, edits: 1, copied: copied ? 1 : 0, online }));
   return id;
 }
 
-const patch = (id, part) => change('readwrite', (s) => {
+export const patch = (id, part) => change('readwrite', (s) => {
   s.get(id).onsuccess = (e) => {
     const h = e.target.result;
     if (h) s.put({ ...h, ...(typeof part === 'function' ? part(h) : part) });
@@ -66,12 +72,13 @@ export const markCopied = (id, edits) => patch(id, { copied: edits });
 /**
  * Swap the sealed house and its key together, but only if nobody saved it since
  * we read `before`. The new key is kept, so it cannot be lost before it is seen.
+ * `more` changes other fields in the same step.
  */
-export async function replace(id, before, sealed, key) {
+export async function replace(id, before, sealed, key, more) {
   const done = await change('readwrite', (s, result) => {
     s.get(id).onsuccess = (e) => {
       const h = e.target.result, same = h?.sealed === before;
-      if (same) s.put({ ...h, sealed, key, edits: (h.edits ?? 0) + 1 });
+      if (same) s.put({ ...h, ...more, sealed, key, edits: (h.edits ?? 0) + 1 });
       result(same);
     };
   });

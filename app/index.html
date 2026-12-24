@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <!-- connect-src 'none': the page is not able to send anything anywhere.
+  <!-- connect-src: the page can reach nothing at all ('none'), or only the server for
+       online copies, which gets locked houses (see src/online.js and src/server.js).
        photo.html runs apart in a sandboxed frame; see the note in that file. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; frame-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src https://mykeyhome.brahim-mh-89.workers.dev; frame-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1c2b33">
   <meta name="mobile-web-app-capable" content="yes">
@@ -167,13 +168,16 @@
           <output id="made-key" aria-labelledby="made-label"></output>
           <button id="copy-key" type="button">1. Copy the key</button>
           <button id="copy-house" type="button">2. Save the house file</button>
+          <button id="make-online" type="button">3. Keep my house online</button>
           <p id="made-note" class="warn"></p>
         </div>
         <p id="hint" class="warn" hidden></p>
         <p id="error" role="alert"></p>
         <button id="enter" class="main" type="submit"></button>
         <button id="import" type="button">Open a saved house</button>
+        <button id="bring" type="button">Bring my house with its key</button>
         <button id="show-key" type="button" class="quiet" hidden>Show my key</button>
+        <button id="online" type="button" class="quiet" hidden></button>
         <button id="lock" type="button" class="quiet" hidden>Lock on this browser</button>
         <button id="rename" type="button" class="quiet" hidden>Rename this house</button>
         <button id="rekey" type="button" class="quiet" hidden>Change the key</button>

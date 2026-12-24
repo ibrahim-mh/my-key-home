@@ -1,0 +1,13 @@
+{
+  "name": "mykeyhome-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup:local": "wrangler d1 migrations apply mykeyhome --local",
+    "start": "wrangler dev --port 5291"
+  },
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  }
+}

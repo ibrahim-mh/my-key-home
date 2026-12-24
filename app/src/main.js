@@ -1,7 +1,9 @@
 import * as THREE from '../vendor/three.module.js';
-import { changeKey, createLock, makeKey, parseSealed, seal, unsealTyped } from './crypto.js';
+import { changeKey, createLock, makeKey, parseSealed, seal, tidyKey, unsealTyped } from './crypto.js';
 import { createSaver } from './saver.js';
 import * as store from './store.js';
+import { addressOf, createOnline } from './online.js';
+import { SERVER } from './server.js';
 import { createBuilder } from './builder.js';
 import { buildCharacter, portraits } from './character.js';
 import { buildWorld, paintSurface, roomAt, setThings, showRoom } from './world.js';
@@ -15,18 +17,49 @@ const touch = matchMedia('(pointer: coarse)').matches;
 // ---------------------------------------------------------------- the house
 
 let lock = null;   // encryption key, only ever in memory
-let current = null; // { id, name, kept } of the open house
-let house = null;  // { version, created, me: 'boy' | 'girl', surfaces: { id: { at, items } }, doors: { id: open }, rooms: { id: { at, things } }, models: { id: model }, look: { boy, girl } }
+let address = null; // where the online copy goes, only while the house is kept online
+let current = null; // { id, name, kept, online } of the open house
+let house = null;  // { version, created, me: 'boy' | 'girl', surfaces: { id: { at, items } }, doors: { id: open }, rooms: { id: { at, things } }, models: { id: model }, look: { boy, girl }, name (once it is kept online) }
 const newHouse = (who) => ({ version: 1, created: new Date().toISOString(), me: who, surfaces: {}, doors: {}, rooms: {} });
 
 // ---------------------------------------------------------------- saving
 
 let stale = false;
+const online = createOnline({ server: SERVER, store });
 
 function status(text, bad = false) {
   $('status').textContent = text;
   $('status').classList.toggle('bad', bad);
 }
+
+let told = '';  // the last problem that was explained
+let there = ''; // how the online copy is doing: '', 'saved' or an error code
+function showSaved() {
+  if (stale) return;
+  if (there === 'CHANGED') return status('Changed elsewhere', true);
+  status({ '': 'Saved', saved: 'Saved online' }[there] ?? 'Not online yet'); // short: it must fit on a phone
+}
+
+// Waits for a pause in the playing: all players share a small number of free saves a day.
+// Leaving, or putting the phone away, sends at once.
+const sender = createSaver({
+  delay: 60_000,
+  write: () => online.push(current.id, address),
+  onStatus(state, err) {
+    if (state === 'saving') there = '';
+    else if (state === 'saved') there = 'saved', told = '';
+    else {
+      there = err.code ?? 'OFFLINE';
+      if (there === 'CHANGED') sender.stop();
+      else setTimeout(sender.now, 2 * 60_000);
+      if (there === 'OFFLINE') console.warn(err);
+      else if (told !== there) say(err.message, 9000);
+      told = there;
+    }
+    if (!saver.pending) showSaved();
+  },
+});
+addEventListener('online', () => { if (address) sender.now(); });
 
 const saver = createSaver({
   async write(stopped) {
@@ -34,11 +67,13 @@ const saver = createSaver({
     if (stopped()) return;
     await store.save(current.id, sealed);
     showCopyState();
+    if (address) sender.soon();
   },
   onStatus(state, err) {
     if (err) console.error(err);
     if (state === 'failed') status('Not saved! Use "Save house file"', true);
-    else status(state === 'saved' ? 'Saved' : 'Saving…');
+    else if (state === 'saved') showSaved();
+    else status('Saving…');
   },
 });
 
@@ -46,6 +81,7 @@ store.onChangedElsewhere((id) => {
   if (!house || id !== current.id) return;
   stale = true; // never overwrite newer writing from another tab
   saver.stop();
+  sender.stop();
   status('Open in another tab. Leave and come back.', true);
 });
 
@@ -381,6 +417,7 @@ let mode = 'new';   // one of GATE
 let chosen = null;  // the house picked at the gate
 let copyText = '';  // a saved copy waiting for its key
 const LAST = 'gameapp.last';
+const KEEP_KEY = 'Your house is kept online, so this key alone brings it back on any device. Write it down. Nobody can find a lost key, not even us.';
 const KEEP_BOTH = 'If this browser is ever lost, the key and the house file bring your house back in any other. You need both. The file holds the house as it is now, so save it again after you change things.';
 
 const GATE = {
@@ -391,6 +428,9 @@ const GATE = {
   import: ['Your saved house will be added here. Type its key.', 'Open the door'],
   rename: ['Give this house a new name.', 'Save name'],
   rekey: ['You get a new key. Everything inside stays the same.', 'Make a new key'],
+  bring: ['Type the key of a house that is kept online. It will be added here.', 'Bring my house'],
+  online: ['Your house is locked on this device first. Then the locked house goes to our server, and again when you change it. With the key you can open it on any device. Without the key nobody can, not even us. Not a grown-up yet? Ask one first.', 'Yes, keep it online'],
+  offline: ['The online copy will be deleted. Your house stays on this device. Your other devices keep what they have.', 'Take it off the internet'],
   lock: ['After this, the house only opens with its key. Do you have it?', 'Yes, lock it'],
 };
 // Safari can clear a site after a week without a visit. The Home Screen app is spared.
@@ -406,7 +446,7 @@ async function showGate(next, pick = chosen) {
   chosen = pick;
   const home = mode === 'open' || mode === 'kept';
   const named = mode === 'new' || mode === 'import' || mode === 'rename';
-  const keyed = mode === 'open' || mode === 'import' || (mode === 'rekey' && !chosen.kept);
+  const keyed = mode === 'open' || mode === 'import' || mode === 'bring' || (mode === 'rekey' && !chosen.kept);
   [$('intro').textContent, $('enter').textContent] = GATE[mode];
   $('error').textContent = '';
   $('houses').hidden = !houses.length || showsKey;
@@ -414,7 +454,7 @@ async function showGate(next, pick = chosen) {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = h ? h.name : '+ New house';
-    b.setAttribute('aria-pressed', h ? mode !== 'new' && mode !== 'import' && h.id === chosen?.id : mode === 'new');
+    b.setAttribute('aria-pressed', h ? mode !== 'new' && mode !== 'import' && mode !== 'bring' && h.id === chosen?.id : mode === 'new');
     b.addEventListener('click', () => {
       clearFields();
       showGate(h ? 'open' : 'new', h);
@@ -426,16 +466,21 @@ async function showGate(next, pick = chosen) {
   $('who-row').hidden = mode !== 'new';
   $('key-row').hidden = !keyed;
   $('key').required = keyed;
-  $('keep-row').hidden = mode !== 'open' && mode !== 'import';
+  $('keep-row').hidden = mode !== 'open' && mode !== 'import' && mode !== 'bring';
   $('made').hidden = !showsKey;
   $('made-key').textContent = key;
   $('copy-key').textContent = '1. Copy the key';
   $('copy-house').textContent = '2. Save the house file';
-  $('made-note').textContent = KEEP_BOTH;
+  $('make-online').hidden = !SERVER || mode !== 'key' || chosen.online;
+  $('made-note').textContent = SERVER && chosen?.online ? KEEP_KEY : KEEP_BOTH;
   $('hint').hidden = !(mode === 'new' && inSafariTab);
   $('hint').textContent = 'On iPhone: first tap Share, then Add to Home Screen, and make your house in that app. Safari can clear houses you have not visited for a week.';
-  $('import').hidden = showsKey || mode === 'rename' || mode === 'rekey';
-  $('import').classList.toggle('quiet', mode !== 'new');
+  const picking = home || mode === 'new' || mode === 'import' || mode === 'bring';
+  $('import').hidden = !picking;
+  $('bring').hidden = !picking || !SERVER || mode === 'bring';
+  for (const id of ['import', 'bring']) $(id).classList.toggle('quiet', mode !== 'new');
+  $('online').hidden = !SERVER || mode !== 'kept';
+  $('online').textContent = chosen?.online ? 'Take it off the internet' : 'Keep my house online';
   $('rename').hidden = $('rekey').hidden = !home;
   $('show-key').hidden = $('lock').hidden = mode !== 'kept';
   $('back').hidden = home || mode === 'new' || mode === 'key';
@@ -474,26 +519,62 @@ function enter() {
   document.activeElement?.blur();
   $('gate').hidden = true;
   $('hud').hidden = false;
-  status('Saved');
+  showSaved();
   showCopyState();
   document.title = `${current.name} · MyKeyHome`;
-  say(touch
+  if (address && house.name !== current.name) { // renamed while the house was locked
+    house.name = current.name;
+    saver.soon();
+  }
+  say(news || (touch
     ? 'Left thumb walks. Drag on the right to look around. Tap a door or wall.'
-    : 'Walk with W A S D. Drag the mouse to look around. Click a door or wall.', 9000);
+    : 'Walk with W A S D. Drag the mouse to look around. Click a door or wall.'), 9000);
+  news = '';
+  if (address) online.due(current.id).then((due) => { if (due) { sender.soon(); sender.now(); } });
   navigator.storage?.persist?.().catch(() => {});
 }
 
+let news = ''; // to say on the way in
+const NEWS = {
+  updated: 'Here is your house with the changes from your other device.',
+  both: 'This house was changed here and on another device. You are in the other one. The one from here is now a second house in your list.',
+  gone: 'This house is not online any more: it was taken off, or its key was changed, on another device. It is still safe here.',
+};
+
 /** Opens the picked house, or the saved copy that was just chosen. */
 async function openHouse(name) {
-  const adding = mode === 'import', keep = $('keep').checked;
+  const keep = $('keep').checked;
+  address = null;
+  there = '';
+  if (mode === 'bring') {
+    const id = await online.bring(tidyKey($('key').value.trim()), keep);
+    chosen = await refresh(id);
+  }
+  const adding = mode === 'import';
   const kept = !adding && chosen.kept;
   const sealed = adding ? copyText : await store.load(chosen.id);
-  const { key, ...opened } = await unsealTyped(kept ? await store.keyOf(chosen.id) : $('key').value, sealed);
+  let { key, ...opened } = await unsealTyped(kept ? await store.keyOf(chosen.id) : $('key').value, sealed);
   if (adding) {
     const id = await store.create(name, sealed, { key: keep ? key : undefined, copied: true });
     return { ...opened, current: { id, name, kept: keep } };
   }
   if (!kept && keep) await store.keep(chosen.id, key);
+  if (chosen.online && SERVER) {
+    try {
+      const found = await online.pull(chosen.id, key);
+      news = NEWS[found] ?? '';
+      if (found !== 'same') {
+        chosen = await refresh(chosen.id);
+        opened = await unsealTyped(key, await store.load(chosen.id));
+      }
+      there = 'saved';
+    } catch (err) { // go in anyway: the house is here too
+      console.warn(err);
+      there = 'OFFLINE';
+    }
+    if (chosen.online) address = await addressOf(key);
+    else there = '';
+  }
   return { ...opened, current: { ...chosen, kept: kept || keep } };
 }
 
@@ -505,16 +586,38 @@ const doors = {
     await showGate('key', await refresh(id));
   },
   async rename(name) {
-    await store.rename(chosen.id, name);
+    if (chosen.online && chosen.kept) await online.rename(chosen.id, await store.keyOf(chosen.id), name);
+    else await store.rename(chosen.id, name);
     await showGate('open', await refresh(chosen.id));
   },
   async rekey() {
-    const before = await store.load(chosen.id), key = makeKey();
-    const now = chosen.kept ? await store.keyOf(chosen.id) : (await unsealTyped($('key').value, before)).key;
+    const now = chosen.kept ? await store.keyOf(chosen.id) : (await unsealTyped($('key').value, await store.load(chosen.id))).key;
+    const key = makeKey();
+    if (chosen.online) await online.pull(chosen.id, now); // needs the internet, or newer changes could be left behind
+    const before = await store.load(chosen.id), moved = await online.moved(chosen.id, now, key);
     const { sealed } = await changeKey(now, key, before);
-    await store.replace(chosen.id, before, sealed, key);
+    await store.replace(chosen.id, before, sealed, key, { online: moved });
+    if (moved) await online.push(chosen.id, await addressOf(key)).catch(console.warn); // else on the next visit
     await showGate('key', await refresh(chosen.id));
     $('intro').textContent = 'This is your new key. House files saved before now still need the old key, so save a new one.';
+  },
+  async online() {
+    let failed, found;
+    try {
+      found = await online.start(chosen.id, await store.keyOf(chosen.id));
+    } catch (err) {
+      failed = err;
+    }
+    const pick = await refresh(chosen.id);
+    if (failed && !pick.online) throw failed;
+    await showGate(before, pick);
+    $('error').textContent = failed ? 'Your house could not be sent yet. The game tries again when you go in.' : '';
+    if (!failed) $('intro').textContent = found === 'both' ? NEWS.both : 'Done. Your house is kept online now, locked with your key.';
+  },
+  async offline() {
+    await online.stop(chosen.id, await store.keyOf(chosen.id));
+    await showGate('open', await refresh(chosen.id));
+    $('intro').textContent = 'Done. Your house is only on this device now.';
   },
   async lock() {
     await store.forget(chosen.id);
@@ -529,7 +632,7 @@ $('door').addEventListener('submit', async (e) => {
   if ($('name').required && !name) return void (error.textContent = 'Give the house a name.');
   const button = $('enter'), label = button.textContent, was = mode;
   $('fields').disabled = true;
-  if (mode !== 'rename' && mode !== 'lock') button.textContent = mode === 'new' ? 'Building…' : 'Turning the key…';
+  if (mode !== 'rename' && mode !== 'lock') button.textContent = { new: 'Building…', online: 'Sending…', offline: 'Removing…', bring: 'Looking…' }[mode] ?? 'Turning the key…';
   try {
     if (doors[mode]) {
       await doors[mode](name);
@@ -579,8 +682,20 @@ $('copy-house').addEventListener('click', async () => {
 
 $('show-key').addEventListener('click', () => showGate('key'));
 $('lock').addEventListener('click', () => showGate('lock'));
+let before = 'open'; // where the question about keeping it online was asked
+const askOnline = (from) => () => {
+  before = from;
+  showGate(chosen.online ? 'offline' : 'online');
+};
+$('make-online').addEventListener('click', askOnline('key'));
+$('online').addEventListener('click', askOnline('open'));
+$('bring').addEventListener('click', () => {
+  clearFields();
+  showGate('bring', null);
+});
 $('back').addEventListener('click', () => {
   clearFields();
+  if (mode === 'online') return showGate(before);
   showGate(chosen ? 'open' : 'new');
 });
 $('rename').addEventListener('click', () => {
@@ -614,6 +729,10 @@ $('file').addEventListener('change', async () => {
 async function leaveHouse() {
   await saver.now();
   if (saver.pending && !stale && !confirm('Your last change could not be saved. Leave anyway and lose it?')) return;
+  if (address && sender.pending) { // not longer than this: it is safe here and goes along next time
+    status('Saving online…');
+    await Promise.race([sender.now(), new Promise((done) => setTimeout(done, 8000))]);
+  }
   location.reload(); // forgets everything in memory
 }
 $('leave').addEventListener('click', leaveHouse);
@@ -669,7 +788,7 @@ document.addEventListener('visibilitychange', () => {
   if (!house) return;
   if (document.hidden) {
     hiddenAt = Date.now();
-    saver.now();
+    saver.now().then(() => { if (address) sender.now(); });
   } else if (Date.now() - hiddenAt > 5 * 60_000) {
     if (!current.kept) leaveHouse();
   }

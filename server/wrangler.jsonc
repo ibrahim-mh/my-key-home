@@ -1,0 +1,26 @@
+// The online copies of houses, on Cloudflare's free plan. See "The server" in README.md.
+{
+  "name": "mykeyhome",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // No logs: who opens a house, and when, is nobody's business.
+  "observability": { "enabled": false },
+  "vars": {
+    // Only the game at these addresses may use the server from a browser.
+    "ORIGINS": "https://ibrahim-mh.github.io http://localhost:5290"
+  },
+  "kv_namespaces": [{
+    "binding": "BOXES",
+    "id": "bee38d8178844b668adc4c6afccf42fb"
+  }],
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "mykeyhome",
+    "database_id": "6cb0bf32-7f94-48ef-85f4-3e4517341311",
+    "migrations_dir": "migrations"
+  }],
+  // Once a day: remove files left behind by uploads that broke off.
+  "triggers": { "crons": ["17 3 * * *"] }
+}
