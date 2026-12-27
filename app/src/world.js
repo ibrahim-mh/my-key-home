@@ -9,6 +9,8 @@ const DOOR_W = 1.3, DOOR_H = 2.3;
 const HALL = 2, DEPTH = 6, LENGTH = 6;
 const FRONT = 9; // where the hall begins, at the front door
 
+export const FLOOR = { x0: -(HALL + DEPTH), x1: HALL + DEPTH, z0: -3 * LENGTH, z1: FRONT };
+
 // Different colours and furniture, so each room is easy to remember.
 const ROOMS = [
   { paint: '#f2d6c4', door: '#b5523b', thing: 'bed' },

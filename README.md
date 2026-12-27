@@ -29,6 +29,14 @@ Then `npm start` and use **Open a saved house** at the new address.
 
 Run the tests with `npm test`.
 
+## Walking
+
+Tap or click where you want to go: the character finds the way there (`app/src/path.js`)
+and the view follows. A tap on a closed door walks to it and opens it. A tap on a
+wall, a mirror or an open door walks to it, and then its button is waiting. On a phone, dragging on the left half
+is a joystick under the thumb, and dragging on the right half looks around. On a computer,
+W A S D and the arrow keys work too, and a click on something near uses it at once.
+
 ## Building a room
 
 Walk into a room and press **Build room**. Add walls, windows and furniture, drag

@@ -35,11 +35,14 @@ button.main { background: var(--brass); color: #2b2108; border-color: var(--bras
 #help.gone { opacity: 0; }
 #actions { position: absolute; left: 50%; translate: -50% 0; bottom: calc(max(20px, env(safe-area-inset-bottom)) + 8px); display: flex; gap: 8px; }
 #actions button { box-shadow: 0 4px 14px rgb(0 0 0 / .35); min-height: 48px; }
-#stick { display: none; position: absolute; left: 24px; bottom: calc(max(20px, env(safe-area-inset-bottom)) + 12px);
-  width: 112px; height: 112px; border-radius: 50%; background: rgb(19 31 37 / .45); border: 2px solid var(--line); }
-#stick i { position: absolute; left: 32px; top: 32px; width: 44px; height: 44px; border-radius: 50%; background: var(--cream); opacity: .85; }
+#actions button.now { animation: now .5s ease-in-out 3; }
+@keyframes now { 50% { scale: 1.12; } }
+@media (prefers-reduced-motion: reduce) { #actions button.now { animation: none; outline: 3px solid var(--cream); } }
+/* Its middle is moved to where the thumb came down. */
+#stick { position: absolute; left: -64px; top: -64px; width: 128px; height: 128px; border-radius: 50%;
+  background: rgb(19 31 37 / .45); border: 2px solid var(--line); }
+#stick i { position: absolute; left: 38px; top: 38px; width: 48px; height: 48px; border-radius: 50%; background: var(--cream); opacity: .85; }
 @media (pointer: coarse) {
-  #stick { display: block; }
   #actions { left: auto; right: max(12px, env(safe-area-inset-right)); translate: none; flex-direction: column; }
 }
 

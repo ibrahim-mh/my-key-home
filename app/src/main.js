@@ -6,7 +6,9 @@ import { addressOf, createOnline } from './online.js';
 import { SERVER } from './server.js';
 import { createBuilder } from './builder.js';
 import { buildCharacter, portraits } from './character.js';
-import { buildWorld, paintSurface, roomAt, setThings, showRoom } from './world.js';
+import { kindOf, scaleOf } from './layout.js';
+import { FLOOR, buildWorld, paintSurface, roomAt, setThings, showRoom } from './world.js';
+import { BODY, findWay } from './path.js';
 import { createEditor } from './editor.js';
 import { createDresser } from './dresser.js';
 import { setModels } from './own.js';
@@ -145,7 +147,7 @@ builder = createBuilder({
   },
   onClose(room) {
     const p = player.position;
-    if (blockedAt(p.x, p.z, 0.27)) { // something now stands where you stood
+    if (blockedAt(p.x, p.z, BODY)) { // something now stands where you stood
       p.set(room.cx - room.side * 2.4, 0, room.cz);
       yaw = heading = (-room.side * Math.PI) / 2;
     }
@@ -173,7 +175,9 @@ function standStill() {
   keys.clear();
   stick = null;
   looks.clear();
-  drawStick(0, 0);
+  drawStick();
+  stopWalking();
+  faced = null;
   $('hud').hidden = true;
 }
 
@@ -200,6 +204,7 @@ function toggle(door) {
       return say('Step out of the doorway to close the door.');
     }
   }
+  if (trip) stopWalking();
   door.open = !door.open;
   house.doors[door.id] = door.open;
   saver.soon();
@@ -224,10 +229,32 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 
+// Touch: a tap walks there. A drag on the left half is a joystick under the thumb,
+// a drag on the right half looks around.
 let stick = null; // { id, x, y, dx, dy }
 const looks = new Map();
-const knob = $('stick').firstElementChild;
-const drawStick = (dx, dy) => { knob.style.transform = `translate(${dx * 40}px, ${dy * 40}px)`; };
+const REACH = 56; // how far the thumb goes for full speed
+function drawStick() {
+  $('stick').hidden = !stick;
+  if (!stick) return;
+  $('stick').style.transform = `translate(${stick.x}px, ${stick.y}px)`;
+  $('stick').firstElementChild.style.transform = `translate(${stick.kx}px, ${stick.ky}px)`;
+}
+function pushStick(e) {
+  let x = e.clientX - stick.x, y = e.clientY - stick.y;
+  const far = Math.hypot(x, y);
+  if (far > REACH) { // the circle comes along, so turning back works at once
+    const over = 1 - REACH / far;
+    stick.x += x * over;
+    stick.y += y * over;
+    x -= x * over;
+    y -= y * over;
+  }
+  const push = Math.min(1, far / REACH);
+  const speed = push ** 1.5 / (Math.hypot(x, y) || 1); // small moves are slow
+  Object.assign(stick, { dx: x * speed, dy: y * speed, kx: x, ky: y });
+  drawStick();
+}
 
 // The right mouse button does nothing, except paste menus in text boxes.
 document.addEventListener('contextmenu', (e) => {
@@ -238,25 +265,24 @@ canvas.addEventListener('pointerdown', (e) => {
   if (!playing() || e.button !== 0) return;
   canvas.setPointerCapture(e.pointerId);
   const start = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
-  if (e.pointerType !== 'mouse' && !stick && e.clientX < innerWidth * 0.45 && e.clientY > innerHeight * 0.55) {
-    stick = { id: e.pointerId, ...start, dx: 0, dy: 0 };
-  } else {
-    looks.set(e.pointerId, { ...start, lx: e.clientX, ly: e.clientY });
-  }
+  const walks = e.pointerType !== 'mouse' && e.clientX < innerWidth / 2;
+  looks.set(e.pointerId, { ...start, lx: e.clientX, ly: e.clientY, walks });
 });
 canvas.addEventListener('pointermove', (e) => {
   if (stick?.id === e.pointerId) {
-    let dx = (e.clientX - stick.x) / 45, dy = (e.clientY - stick.y) / 45;
-    const len = Math.max(1, Math.hypot(dx, dy));
-    stick.dx = dx / len;
-    stick.dy = dy / len;
-    drawStick(stick.dx, stick.dy);
+    pushStick(e);
     return;
   }
   const l = looks.get(e.pointerId);
   if (!l) return;
-  if (Math.hypot(e.clientX - l.x, e.clientY - l.y) > 8) l.moved = true;
+  if (Math.hypot(e.clientX - l.x, e.clientY - l.y) > (e.pointerType === 'mouse' ? 8 : 12)) l.moved = true;
   if (!l.moved) return;
+  if (l.walks && !stick) {
+    looks.delete(e.pointerId);
+    stick = { id: e.pointerId, x: l.x, y: l.y };
+    return pushStick(e);
+  }
+  looked();
   yaw -= (e.clientX - l.lx) * 0.0055;
   pitch = Math.min(0.6, Math.max(-0.6, pitch - (e.clientY - l.ly) * 0.004));
   l.lx = e.clientX;
@@ -265,11 +291,11 @@ canvas.addEventListener('pointermove', (e) => {
 const lift = (e) => {
   if (stick?.id === e.pointerId) {
     stick = null;
-    drawStick(0, 0);
+    drawStick();
   }
   const l = looks.get(e.pointerId);
   looks.delete(e.pointerId);
-  if (l && !l.moved && e.type === 'pointerup' && playing()) tap(e.clientX, e.clientY);
+  if (l && !l.moved && e.type === 'pointerup' && playing()) tap(e.clientX, e.clientY, e.pointerType === 'mouse');
 };
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
@@ -277,32 +303,134 @@ canvas.addEventListener('pointercancel', lift);
 const ray = new THREE.Raycaster();
 const eye = new THREE.Vector3(), ahead = new THREE.Vector3();
 
-function tap(x, y) {
+function tap(x, y, mouse) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), camera);
-  ray.far = 12;
+  ray.far = 40;
   const hit = ray.intersectObjects(world.targets, true)[0];
   if (!hit) return;
-  const far = Math.hypot(hit.point.x - player.position.x, hit.point.z - player.position.z);
   const { door, surface, dress: tab } = hit.object.userData;
-  if (!door && !surface && !tab) return;
-  if (far > 5) return say('Walk a little closer.');
-  if (tab) dress(tab);
-  else if (door) toggle(door);
-  else write(surface);
+  const p = player.position;
+  const far = Math.hypot(hit.point.x - p.x, hit.point.z - p.z);
+  if (stick) { // one thumb is already walking
+    if (door && far < 5) toggle(door);
+    return;
+  }
+  if (mouse && far < 5 && (tab || door || surface)) {
+    if (tab) dress(tab);
+    else if (door) toggle(door);
+    else write(surface);
+    return;
+  }
+
+  // Walk to it. A tap on a wall must not open the paints by mistake, so there the button waits. The same for closing a door.
+  if (door) {
+    const s = Math.sign(door.x) * (roomAt(world, p.x, p.z)?.door === door ? 1 : -1);
+    const near = Math.hypot(door.x - p.x, door.z - p.z) < 1.6 && Math.abs(door.x - p.x) > 0.4;
+    return walkTo(near ? p : { x: door.x + s * 0.95, z: door.z }, {
+      look: door, face: { door },
+      then: door.open ? null : () => { if (!door.open) toggle(door); }, // closing one takes the button
+    });
+  }
+  if (surface) {
+    const turn = hit.object.userData.surface.mesh.rotation.y; // the wall's, also for a window in it
+    const off = 1.3;
+    return walkTo({ x: hit.point.x + Math.sin(turn) * off, z: hit.point.z + Math.cos(turn) * off }, { look: hit.point, face: { surface } });
+  }
+  let o = hit.object;
+  while (o && !o.userData.thing) o = o.parent;
+  const t = o?.userData.thing;
+  if (t && !kindOf(t).flat) {
+    const at = o.getWorldPosition(new THREE.Vector3());
+    if (!tab) return walkTo(hit.point, { look: at });
+    const turn = o.rotation.y, off = kindOf(t).d * scaleOf(t).z / 2 + 0.7; // in front of the mirror
+    return walkTo({ x: at.x + Math.sin(turn) * off, z: at.z + Math.cos(turn) * off }, { look: at, face: { tab } });
+  }
+  if (hit.point.y < 3) walkTo(hit.point); // not the ceiling
 }
+
+// ---------------------------------------------------------------- walking to a tapped place
+
+let trip = null;  // { way: [{ x, z }], look, face, then, stuck }
+let faced = null; // what a tap led to: { door }, { surface } or { tab }
+let turnTo = null; // the place the view is turning to after a walk
+let hands = false; // the player turns the view, so leave it alone during this walk
+const mark = new THREE.Mesh(
+  new THREE.RingGeometry(0.17, 0.25, 40),
+  new THREE.MeshBasicMaterial({ color: '#ffd34d', transparent: true, depthWrite: false }),
+);
+mark.rotation.x = -Math.PI / 2;
+mark.visible = false;
+world.scene.add(mark);
+
+function walkTo(goal, { look = null, face = null, then = null } = {}) {
+  const p = player.position, room = roomAt(world, goal.x, goal.z);
+  const boxes = [
+    ...world.boxes, ...world.rooms.flatMap((r) => r.boxes),
+    ...world.doors.filter((d) => !d.open).map((d) => d.box),
+  ];
+  const way = goal === p ? [] : findWay(FLOOR, boxes, p, goal, (x, z) => roomAt(world, x, z) === room);
+  faced = turnTo = null;
+  hands = false;
+  trip = { way, look, face, then, stuck: 0 };
+  const end = way.at(-1);
+  if (end) mark.position.set(end.x, 0.03, end.z);
+  mark.visible = !!end;
+}
+
+function stopWalking() {
+  trip = turnTo = null;
+  mark.visible = false;
+}
+
+function looked() {
+  hands = true;
+  turnTo = null;
+  if (!trip) faced = null;
+}
+
+function arrive() {
+  const { look, face, then } = trip, p = player.position;
+  stopWalking();
+  // Something may stand in the way: then only offer what is really near.
+  const near = look && Math.hypot(look.x - p.x, look.z - p.z) < 3.4;
+  if (look) {
+    heading = Math.atan2(p.x - look.x, p.z - look.z);
+    if (!hands) turnTo = look;
+  }
+  if (!near) return;
+  faced = face;
+  if (then) then();
+  else if (face) nudge();
+}
+
+/** Shows which button belongs to what was tapped. */
+function nudge() {
+  updateOffers();
+  const b = $('actions').firstElementChild;
+  b?.classList.remove('now');
+  void b?.offsetWidth; // start again if it is still running
+  b?.classList.add('now');
+}
+
+const between = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
 // Buttons for whatever is right in front of you.
 let offers = [], offered = '';
+function offerThis(list, tab, wall) {
+  if (tab) list.push({ key: 'E', text: tab === 'makeup' ? 'Look in the mirror' : 'Change clothes', run: () => dress(tab) });
+  else if (wall) list.push({ key: 'E', text: house.surfaces[wall.id] ? 'Read or paint' : 'Write or paint', run: () => write(wall) });
+}
 function updateOffers() {
   const p = player.position, next = [];
-  const door = world.doors
+  const door = faced?.door ?? world.doors
     .map((d) => {
       const dx = d.x - p.x, dz = d.z - p.z;
       return { d, far: Math.hypot(dx, dz), facing: -Math.sin(yaw) * dx - Math.cos(yaw) * dz };
     })
     .filter((o) => o.far < 1.3 || (o.far < 2.8 && o.facing > o.far * 0.7))
     .sort((a, b) => a.far - a.facing - (b.far - b.facing))[0]?.d; // the one you look at
-  if (door) {
+  if (faced && !faced.door) offerThis(next, faced.tab, faced.surface);
+  else if (door) {
     next.push({ key: 'E', text: door.open ? 'Close door' : 'Open door', run: () => toggle(door) });
     const inHall = Math.abs(p.x) < Math.abs(door.x);
     if (!door.open && inHall) next.push({ key: 'F', text: 'Write or paint', run: () => write(door.surface) });
@@ -318,10 +446,7 @@ function updateOffers() {
     ray.set(eye, ahead);
     ray.far = 3.4;
     const s = !tab && ray.intersectObjects(world.targets, true)[0]?.object.userData.surface;
-    if (tab) next.push({ key: 'E', text: tab === 'makeup' ? 'Look in the mirror' : 'Change clothes', run: () => dress(tab) });
-    if (s?.kind === 'wall') {
-      next.push({ key: 'E', text: house.surfaces[s.id] ? 'Read or paint' : 'Write or paint', run: () => write(s) });
-    }
+    offerThis(next, tab, s?.kind === 'wall' && s);
   }
   const room = roomAt(world, p.x, p.z);
   if (room) next.push({ key: 'B', text: 'Build room', run: () => build(room) });
@@ -355,22 +480,62 @@ let camDist = 0;
 function move(dt) {
   let mx = 0, my = 0;
   for (const k of keys) if (WALK[k]) { mx += WALK[k][0]; my += WALK[k][1]; }
-  if (keys.has('ArrowLeft')) yaw += dt * 2.2;
-  if (keys.has('ArrowRight')) yaw -= dt * 2.2;
-  if (stick) { mx += stick.dx; my -= stick.dy; }
-  const len = Math.hypot(mx, my), moving = len > 0.15;
+  const turning = keys.has('ArrowLeft') - keys.has('ArrowRight');
+  if (turning) {
+    looked();
+    yaw += turning * dt * 2.2;
+  }
+  if (stick) {
+    mx += stick.dx;
+    my -= stick.dy;
+    if (!looks.size) yaw -= stick.dx * dt * 1.5; // the view comes along in a bend
+  }
+  const len = Math.hypot(mx, my);
+  let moving = len > 0.06;
   if (moving) {
+    stopWalking();
+    faced = null;
     const speed = (3.1 * Math.min(1, len)) / len;
     const sin = Math.sin(yaw), cos = Math.cos(yaw);
     const vx = (mx * cos - my * sin) * speed, vz = (-mx * sin - my * cos) * speed;
-    const p = player.position, r = 0.27;
+    const p = player.position, r = BODY;
     if (!blockedAt(p.x + vx * dt, p.z, r)) p.x += vx * dt;
     if (!blockedAt(p.x, p.z + vz * dt, r)) p.z += vz * dt;
     heading = Math.atan2(-vx, -vz);
+  } else if (trip) {
+    moving = stepAlong(dt);
   }
-  const turn = Math.atan2(Math.sin(heading - player.rotation.y), Math.cos(heading - player.rotation.y));
-  player.rotation.y += turn * Math.min(1, dt * 12);
+  if (turnTo) {
+    const left = between(Math.atan2(player.position.x - turnTo.x, player.position.z - turnTo.z), yaw);
+    yaw += left * Math.min(1, dt * 5);
+    if (Math.abs(left) < 0.01) turnTo = null;
+  }
+  player.rotation.y += between(heading, player.rotation.y) * Math.min(1, dt * 12);
+  mark.scale.setScalar(1 + 0.12 * Math.sin(performance.now() / 160));
   me.walk(dt, moving);
+}
+
+/** One step towards the tapped place. False once there. */
+function stepAlong(dt) {
+  const p = player.position, next = trip.way[0];
+  if (!next) return arrive(), false;
+  const dx = next.x - p.x, dz = next.z - p.z, far = Math.hypot(dx, dz), step = 3.1 * dt;
+  if (far <= step) {
+    if (!blockedAt(next.x, next.z, BODY)) p.set(next.x, 0, next.z);
+    trip.way.shift();
+    return true;
+  }
+  const x = p.x + (dx / far) * step, z = p.z + (dz / far) * step, was = { x: p.x, z: p.z };
+  if (!blockedAt(x, p.z, BODY)) p.x = x;
+  if (!blockedAt(p.x, z, BODY)) p.z = z;
+  trip.stuck = Math.hypot(p.x - was.x, p.z - was.z) < step / 5 ? trip.stuck + dt : 0;
+  if (trip.stuck > 0.4) trip.way.length = 0;
+  heading = Math.atan2(-dx, -dz);
+  if (!hands) { // the view turns with the walk, never fast
+    const turn = between(heading, yaw) * 2.2;
+    yaw += Math.min(2, Math.max(-2, turn)) * dt;
+  }
+  return true;
 }
 
 function follow(dt) {
@@ -527,8 +692,8 @@ function enter() {
     saver.soon();
   }
   say(news || (touch
-    ? 'Left thumb walks. Drag on the right to look around. Tap a door or wall.'
-    : 'Walk with W A S D. Drag the mouse to look around. Click a door or wall.'), 9000);
+    ? 'Tap where you want to go. Tap a door to open it. Drag on the right to look around.'
+    : 'Click where you want to go, or walk with W A S D. Drag the mouse to look around.'), 9000);
   news = '';
   if (address) online.due(current.id).then((due) => { if (due) { sender.soon(); sender.now(); } });
   navigator.storage?.persist?.().catch(() => {});
